@@ -333,7 +333,7 @@ class TestPagingAndFiles(ExtWorkspace):
         self.write("src/sub/b.rs", "")
         r = mc.glob_files(os.path.join(self.dir, "src", "**", "*.rs"))
         self.assertIn("a.rs", r)
-        self.assertIn(os.path.join("sub", "b.rs"), r)
+        self.assertIn("sub/b.rs", r)
         self.assertNotIn("No exact match", r)
 
     def test_image_metadata(self):
