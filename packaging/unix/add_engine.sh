@@ -6,9 +6,10 @@ set -euo pipefail
 dest=$1; triple=$2
 root=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$dest"
+dest=$(cd "$dest" && pwd)                   # absolute, so later steps don't depend on the current folder
 cp "$root"/*.py "$dest/"
 
-tarball="cpython-${PBS_PYTHON}+${PBS_RELEASE}-${triple}-install_only.tar.gz"
+tarball="cpython-${PBS_PYTHON}+${PBS_RELEASE}-${triple}-install_only_stripped.tar.gz"
 tmp=$(mktemp -d)
 curl -fsSL -o "$tmp/$tarball" \
   "https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_RELEASE}/${tarball}"
@@ -16,6 +17,10 @@ tar -xzf "$tmp/$tarball" -C "$dest"          # → $dest/python/bin/python3
 rm -rf "$tmp"
 
 py="$dest/python/bin/python3"
+if ! "$py" --version; then
+  echo "bundled Python does not run:"; ls -la "$dest/python/bin" | head; file "$py" "$(readlink -f "$py")" || true
+  exit 1
+fi
 # only needed for downloading models from Hugging Face
 "$py" -m pip install --quiet --disable-pip-version-check huggingface_hub
 # drop caches and test suites to keep the download small
