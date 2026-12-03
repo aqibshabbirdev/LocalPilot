@@ -25,7 +25,7 @@ fi
 "$py" -m pip install --quiet --disable-pip-version-check huggingface_hub
 # drop caches and test suites to keep the download small
 find "$dest/python" -name "__pycache__" -type d -prune -exec rm -rf {} +
-rm -rf "$dest/python/lib/python3."*/test
+rm -rf "$dest/python/lib/python3."*/test "$dest/python/include" "$dest/python/share"
 
 # smoke test: the packaged Python can load the engine
 (cd "$dest" && "$py" -c "import mini_claude, extensions, guards, web, models; print('engine imports OK')")

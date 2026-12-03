@@ -21,10 +21,13 @@ pub fn engine_dir() -> PathBuf {
     if let Ok(d) = std::env::var("LOCALPILOT_ENGINE_DIR") {
         return PathBuf::from(d);
     }
-    // The Windows/Linux zip: an "engine" folder next to the app, with its own Python.
-    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("engine"))) {
-        if dir.join("engine.py").exists() {
-            return dir;
+    // The packaged app: an "engine" folder with its own Python, next to the app (Windows/Linux zip)
+    // or in LocalPilot.app/Contents/Resources (macOS).
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
+        for dir in [exe_dir.join("engine"), exe_dir.join("../Resources/engine")] {
+            if dir.join("engine.py").exists() {
+                return dir;
+            }
         }
     }
     // macOS: the runtime build_app.sh installs. Other systems: next to the app's data folder.

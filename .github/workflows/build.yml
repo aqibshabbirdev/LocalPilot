@@ -95,9 +95,15 @@ jobs:
       - name: Put the engine and a private Python inside the .app
         run: |
           set -euo pipefail
-          engine=rust-app/LocalPilot.app/Contents/MacOS/engine
+          engine=rust-app/LocalPilot.app/Contents/Resources/engine
           bash packaging/unix/add_engine.sh "$engine" aarch64-apple-darwin
-          codesign --force --deep --sign - rust-app/LocalPilot.app
+          # ad-hoc sign Python's binaries, then the app itself (no Developer ID: users right-click > Open once)
+          find "$engine/python" -type f \( -perm -u+x -o -name "*.so" -o -name "*.dylib" \) -print0 |
+            while IFS= read -r -d '' f; do
+              if file "$f" | grep -q Mach-O; then codesign --force --sign - "$f"; fi
+            done
+          codesign --force --sign - rust-app/LocalPilot.app
+          codesign --verify --verbose rust-app/LocalPilot.app
           mkdir -p dist
           ditto -c -k --keepParent rust-app/LocalPilot.app dist/LocalPilot-macos-arm64.zip
 
