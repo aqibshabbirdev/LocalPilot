@@ -32,7 +32,12 @@ import models  # noqa: E402
 import mini_claude as mc  # noqa: E402
 from checkpoints import Checkpoints  # noqa: E402
 
-APP_DIR = os.path.expanduser("~/Library/Application Support/MiniClaude")
+if sys.platform == "win32":
+    APP_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "LocalPilot")
+elif sys.platform == "darwin":
+    APP_DIR = os.path.expanduser("~/Library/Application Support/MiniClaude")
+else:
+    APP_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "localpilot")
 CHATS_DIR = os.path.join(APP_DIR, "chats")
 SETTINGS_PATH = os.path.join(APP_DIR, "settings.json")
 CHECKPOINT_DIR = os.path.join(APP_DIR, "checkpoints")
@@ -210,6 +215,19 @@ stop_flag = threading.Event()
 
 
 def ram_gb():
+    if sys.platform == "win32":
+        import ctypes
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        st = MemoryStatus()
+        st.dwLength = ctypes.sizeof(MemoryStatus)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
+        return st.ullTotalPhys / 1e9
     return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
 
 

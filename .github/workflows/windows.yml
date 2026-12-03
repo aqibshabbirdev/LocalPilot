@@ -1,0 +1,91 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # attach the zip to a release on v* tags
+
+env:
+  PYTHON_VERSION: "3.12.10"
+
+jobs:
+  build:
+    name: Build LocalPilot for Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-app
+
+      - name: Build the app
+        working-directory: rust-app
+        run: cargo build --release
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Package the app, the engine and a private Python
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $out = "dist/LocalPilot"
+          $engine = "$out/engine"
+          $py = "$engine/python"
+          New-Item -ItemType Directory -Force -Path $py | Out-Null
+
+          Copy-Item rust-app/target/release/localpilot.exe "$out/LocalPilot.exe"
+          Copy-Item *.py $engine
+
+          # Python's embeddable build: a self-contained python.exe, no installer needed
+          $zip = "python-$env:PYTHON_VERSION-embed-amd64.zip"
+          Invoke-WebRequest "https://www.python.org/ftp/python/$env:PYTHON_VERSION/$zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath $py
+
+          # let it see its site-packages and the engine's own modules (one folder up)
+          $pth = Get-ChildItem "$py/python*._pth" | Select-Object -First 1
+          Add-Content $pth.FullName "Lib\site-packages"
+          Add-Content $pth.FullName ".."
+
+          # only needed for downloading models from Hugging Face
+          python -m pip install --disable-pip-version-check --target "$py/Lib/site-packages" huggingface_hub
+
+          # smoke test: the packaged Python can load the engine
+          & "$py/python.exe" -c "import sys; sys.path.insert(0, r'$engine'); import mini_claude, extensions, guards, web, models; print('engine imports OK')"
+          if ($LASTEXITCODE -ne 0) { throw "engine import failed" }
+
+          Copy-Item packaging/windows/README.txt "$out/README.txt"
+          Compress-Archive -Path $out -DestinationPath dist/LocalPilot-windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LocalPilot-windows-x64
+          path: dist/LocalPilot-windows-x64.zip
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/LocalPilot-windows-x64.zip
+
+  engine-tests:
+    name: Engine tests on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Run tests
+        env:
+          PYTHONUTF8: "1"
+        run: python -m unittest discover -s tests -v

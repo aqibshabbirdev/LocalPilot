@@ -16,10 +16,16 @@ pub struct Engine {
     pub start_error: Option<String>,
 }
 
-/// Where the engine (engine.py + its .venv) lives. Override with LOCALPILOT_ENGINE_DIR.
+/// Where the engine (engine.py + its Python) lives. Override with LOCALPILOT_ENGINE_DIR.
 pub fn engine_dir() -> PathBuf {
     if let Ok(d) = std::env::var("LOCALPILOT_ENGINE_DIR") {
         return PathBuf::from(d);
+    }
+    // The Windows/Linux zip: an "engine" folder next to the app, with its own Python.
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("engine"))) {
+        if dir.join("engine.py").exists() {
+            return dir;
+        }
     }
     // macOS: the runtime build_app.sh installs. Other systems: next to the app's data folder.
     let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -31,6 +37,11 @@ pub fn engine_dir() -> PathBuf {
 }
 
 fn python_in(dir: &PathBuf) -> PathBuf {
+    // a Python shipped inside the engine folder (the Windows zip) wins over a .venv
+    let bundled = if cfg!(windows) { dir.join("python").join("python.exe") } else { dir.join("python").join("bin").join("python3") };
+    if bundled.exists() {
+        return bundled;
+    }
     if cfg!(windows) {
         dir.join(".venv").join("Scripts").join("python.exe")
     } else {
@@ -54,7 +65,7 @@ impl Engine {
                 stdin: None,
                 events: rx,
                 start_error: Some(format!(
-                    "Engine not found in {}. Run the setup (build_app.sh on macOS) or set LOCALPILOT_ENGINE_DIR.",
+                    "Engine not found in {}. Keep the \"engine\" folder next to the app, run build_app.sh on macOS, or set LOCALPILOT_ENGINE_DIR.",
                     dir.display()
                 )),
                 dir,
@@ -67,12 +78,18 @@ impl Engine {
             .current_dir(&dir)
             .env("PYTHONUNBUFFERED", "1")
             .env("TOKENIZERS_PARALLELISM", "false")
+            .env("PYTHONUTF8", "1") // UTF-8 files and pipes on Windows too
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(match log {
                 Some(f) => Stdio::from(f),
                 None => Stdio::null(),
             });
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console window for the engine
+        }
         match cmd.spawn() {
             Ok(mut child) => {
                 let stdout = child.stdout.take().expect("stdout");

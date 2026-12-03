@@ -469,6 +469,32 @@ def _tail_head(text, limit=INLINE_LIMIT):
     return text[:half] + f"\n… [{len(text) - limit} bytes cut] …\n" + text[-half:], True
 
 
+def windows_bash():
+    """Git Bash on Windows (not the WSL launcher in System32), or None."""
+    for p in (os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Git", "bin", "bash.exe"),
+              os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Git", "bin", "bash.exe"),
+              shutil.which("bash")):
+        if p and os.path.isfile(p) and "system32" not in p.lower():
+            return p
+    return None
+
+
+def shell_name():
+    if os.name != "nt":
+        return "bash"
+    return "Git Bash" if windows_bash() else "PowerShell"
+
+
+def shell_command(command):
+    """(argv, shell) to run a command line: bash on macOS/Linux; Git Bash, else PowerShell, on Windows."""
+    if os.name != "nt":
+        return command, True
+    bash = windows_bash()
+    if bash:
+        return [bash, "-c", command], False
+    return ["powershell", "-NoProfile", "-NonInteractive", "-Command", command], False
+
+
 class Jobs:
     """Runs shell commands; ones that outlive their wait window keep running and report back later."""
 
@@ -499,7 +525,8 @@ class Jobs:
         out_f = open(os.path.join(d, "stdout.txt"), "wb")
         err_f = open(os.path.join(d, "stderr.txt"), "wb")
         env = dict(os.environ, LOCALPILOT_SESSION=session or "")
-        proc = subprocess.Popen(command, shell=True, cwd=cwd, stdout=out_f, stderr=err_f,
+        argv, use_shell = shell_command(command)
+        proc = subprocess.Popen(argv, shell=use_shell, cwd=cwd, stdout=out_f, stderr=err_f,
                                 stdin=subprocess.DEVNULL, start_new_session=True, env=env)
         job = {"id": jid, "pid": proc.pid, "command": command, "dir": d, "started": time.time(),
                "exit": None, "done": threading.Event(), "background": False, "notified": False,
