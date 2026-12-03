@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Rust app
+rust-app/target/
+rust-app/LocalPilot.app/
+
+# Swift app
+app/.build/
+MiniClaude.app/
+
+# Models and local data
+*.gguf
+*.safetensors
+.localpilot/
+
+# OS / editor
+.DS_Store
+.claude/settings.local.json
+.env
