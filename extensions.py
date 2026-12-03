@@ -879,7 +879,11 @@ def set_mcp_enabled(name, enabled):
 
 def parse_command_line(line):
     """'npx -y @modelcontextprotocol/server-github' → ("npx", ["-y", "@modelcontextprotocol/server-github"])"""
-    parts = shlex.split(line or "")
+    if os.name == "nt":     # keep backslashes in Windows paths; drop the quotes around "C:\\Program Files\\..."
+        parts = [p[1:-1] if len(p) > 1 and p[0] == p[-1] and p[0] in "\"'" else p
+                 for p in shlex.split(line or "", posix=False)]
+    else:
+        parts = shlex.split(line or "")
     return (parts[0], parts[1:]) if parts else ("", [])
 
 

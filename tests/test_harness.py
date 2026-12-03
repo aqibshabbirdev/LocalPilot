@@ -3,8 +3,10 @@ Uses a scripted fake model, so no real model is needed."""
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -61,7 +63,7 @@ class Workspace(unittest.TestCase):
     def write(self, name, text):
         p = os.path.join(self.dir, name)
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, "w") as f:
+        with open(p, "w", newline="") as f:
             f.write(text)
         return p
 
@@ -738,7 +740,11 @@ class TestTools(Workspace):
         r = mc.bash("sleep 30", max_wait_ms=300)
         self.assertIn("status: running", r)
         pid = int(r.split("pid: ")[1].split()[0])
-        os.killpg(pid, 9)
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+            time.sleep(0.5)     # let Windows release the folder before cleanup
+        else:
+            os.killpg(pid, 9)
 
     def test_read_binary_and_folder(self):
         with open(os.path.join(self.dir, "b.bin"), "wb") as f:

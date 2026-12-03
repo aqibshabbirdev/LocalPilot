@@ -467,7 +467,8 @@ SENSITIVE_PATH = re.compile(
 
 
 def is_sensitive_path(path):
-    return bool(SENSITIVE_PATH.search(os.path.realpath(os.path.expanduser(path or ""))))
+    full = os.path.realpath(os.path.expanduser(path or ""))
+    return bool(SENSITIVE_PATH.search(full.replace("\\", "/")))
 
 
 # ───────────────────────── sources / citations ─────────────────────────

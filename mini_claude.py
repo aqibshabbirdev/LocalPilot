@@ -78,7 +78,7 @@ def similar_paths(path, limit=5):
     found = []
     for i, (root, dirs, files) in enumerate(os.walk(CWD)):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
-        found += [os.path.relpath(os.path.join(root, f), CWD) for f in files]
+        found += [os.path.relpath(os.path.join(root, f), CWD).replace(os.sep, "/") for f in files]
         if i > 2000 or len(found) > 20000:
             break
     names = {f.lower(): f for f in found}
@@ -217,7 +217,7 @@ def read_pdf(p, path, offset=1, limit=400):
 def write_file(path, content):
     p = resolve(path)
     os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
-    with open(p, "w", encoding="utf-8") as f:
+    with open(p, "w", encoding="utf-8", newline="") as f:     # keep the model's line endings as-is
         f.write(content)
     return f"Wrote {len(content)} chars to {p}"
 
@@ -381,12 +381,14 @@ def page(lines, offset=0, head_limit=200, timed_out=False, budget=None):
 def glob_files(pattern, path=".", head_limit=200, offset=0):
     import fnmatch
     base = resolve(path)
-    pattern = os.path.expanduser(pattern)
-    if os.path.isabs(pattern):
-        # "/abs/dir/**/*.rs" → search /abs/dir for "**/*.rs"
+    pattern = os.path.expanduser(pattern).replace("\\", "/")
+    if os.path.isabs(pattern) or re.match(r"[A-Za-z]:/", pattern):
+        # "/abs/dir/**/*.rs" (or "C:/dir/**/*.rs") → search that dir for "**/*.rs"
         parts = pattern.split("/")
         k = next((i for i, part in enumerate(parts) if any(ch in part for ch in "*?[")), len(parts))
         base, pattern = "/".join(parts[:k]) or "/", "/".join(parts[k:]) or "*"
+        if re.fullmatch(r"[A-Za-z]:", base):
+            base += "/"
     pat = pattern.lstrip("./")
     if "/" not in pat and not pat.startswith("**"):
         pat = "**/" + pat
@@ -395,7 +397,7 @@ def glob_files(pattern, path=".", head_limit=200, offset=0):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
         for f in files:
             scanned += 1
-            rel = os.path.relpath(os.path.join(root, f), base)
+            rel = os.path.relpath(os.path.join(root, f), base).replace(os.sep, "/")
             if fnmatch.fnmatch(rel, pat) or (pat.startswith("**/") and fnmatch.fnmatch(rel, pat[3:])):
                 hits.append(rel)
         if scanned > 100_000:
@@ -408,7 +410,7 @@ def glob_files(pattern, path=".", head_limit=200, offset=0):
         loose = f"*{stem.lower()}*{ext.lower()}" if stem else name.lower()
         for root, dirs, files in os.walk(base):
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
-            hits += [os.path.relpath(os.path.join(root, f), base) for f in files if fnmatch.fnmatch(f.lower(), loose)]
+            hits += [os.path.relpath(os.path.join(root, f), base).replace(os.sep, "/") for f in files if fnmatch.fnmatch(f.lower(), loose)]
             if len(hits) > 500:
                 break
         if hits:
