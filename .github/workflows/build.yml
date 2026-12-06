@@ -14,6 +14,7 @@ env:
   PYTHON_VERSION: "3.12.10"            # Windows: python.org's embeddable build
   PBS_RELEASE: "20261201"              # macOS/Linux: astral-sh/python-build-standalone
   PBS_PYTHON: "3.12.16"
+  LLAMA_TAG: "b12977"                  # llama.cpp v1.1.1: llama-server ships inside every package
 
 jobs:
   windows:
@@ -61,6 +62,17 @@ jobs:
           # only needed for downloading models from Hugging Face
           python -m pip install --disable-pip-version-check --target "$py/Lib/site-packages" huggingface_hub
 
+          # llama.cpp's server for GGUF models (Vulkan build: uses the GPU through the normal driver, else the CPU)
+          $lz = "llama-$env:LLAMA_TAG-bin-win-vulkan-x64.zip"
+          Invoke-WebRequest "https://github.com/ggml-org/llama.cpp/releases/download/$env:LLAMA_TAG/$lz" -OutFile $lz
+          Expand-Archive $lz -DestinationPath llama-tmp
+          $lsrc = (Get-ChildItem llama-tmp -Recurse -Filter llama-server.exe | Select-Object -First 1).DirectoryName
+          New-Item -ItemType Directory -Force -Path "$engine/llama" | Out-Null
+          Copy-Item "$lsrc/llama-server.exe", "$lsrc/*.dll" "$engine/llama"
+          if (Test-Path "$lsrc/LICENSE") { Copy-Item "$lsrc/LICENSE" "$engine/llama/LICENSE-llama.cpp" }
+          & "$engine/llama/llama-server.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "llama-server does not start" }
+
           # smoke test: the packaged Python can load the engine
           & "$py/python.exe" -c "import sys; sys.path.insert(0, r'$engine'); import mini_claude, extensions, guards, web, models; print('engine imports OK')"
           if ($LASTEXITCODE -ne 0) { throw "engine import failed" }
@@ -86,8 +98,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { label: Apple Silicon, target: aarch64-apple-darwin, file: LocalPilot-macos-arm64.zip }
-          - { label: Intel, target: x86_64-apple-darwin, file: LocalPilot-macos-intel.zip }
+          - { label: Apple Silicon, target: aarch64-apple-darwin, llama: macos-arm64, file: LocalPilot-macos-arm64.zip }
+          - { label: Intel, target: x86_64-apple-darwin, llama: macos-x64, file: LocalPilot-macos-intel.zip }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -113,8 +125,10 @@ jobs:
           lipo -archs rust-app/LocalPilot.app/Contents/MacOS/localpilot
           engine=rust-app/LocalPilot.app/Contents/Resources/engine
           bash packaging/unix/add_engine.sh "$engine" ${{ matrix.target }}
-          # ad-hoc sign Python's binaries, then the app itself (no Developer ID: users right-click > Open once)
-          find "$engine/python" -type f \( -perm -u+x -o -name "*.so" -o -name "*.dylib" \) -print0 |
+          bash packaging/unix/add_llama.sh "$engine" ${{ matrix.llama }}
+          # ad-hoc sign Python's and llama.cpp's binaries, then the app itself
+          # (no Developer ID: users right-click > Open once)
+          find "$engine" -type f \( -perm -u+x -o -name "*.so" -o -name "*.dylib" \) -print0 |
             while IFS= read -r -d '' f; do
               if file "$f" | grep -q Mach-O; then codesign --force --sign - "$f"; fi
             done
@@ -160,6 +174,7 @@ jobs:
           mkdir -p "$out"
           cp rust-app/target/release/localpilot "$out/localpilot"
           bash packaging/unix/add_engine.sh "$out/engine" x86_64-unknown-linux-gnu
+          bash packaging/unix/add_llama.sh "$out/engine" linux-x64
           cp packaging/unix/README.txt "$out/README.txt"
           tar -C dist -czf dist/LocalPilot-linux-x86_64.tar.gz LocalPilot
 

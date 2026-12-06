@@ -490,3 +490,35 @@ class TestMCPManage(ExtWorkspace):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGGUFModels(unittest.TestCase):
+    def test_split_hf_gguf(self):
+        import models
+        self.assertEqual(models.split_hf_gguf("unsloth/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf"),
+                         ("unsloth/Qwen3-8B-GGUF", "Qwen3-8B-Q4_K_M.gguf"))
+        self.assertEqual(models.split_hf_gguf("owner/repo/sub/x.gguf"), ("owner/repo", "sub/x.gguf"))
+        for local in ("/models/x.gguf", "~/x.gguf", "C:/models/x.gguf", "x.gguf", "owner/x.gguf",
+                      "mlx-community/Qwen3-4B-4bit"):
+            self.assertIsNone(models.split_hf_gguf(local), local)
+
+    def test_recommended_fits_platform(self):
+        import models
+        kind, recs = models.recommended()
+        self.assertEqual(kind, "mlx" if models.mlx_ok() else "gguf")
+        for r in models.RECOMMENDED_GGUF:
+            self.assertIsNotNone(models.split_hf_gguf(r["name"]), r["name"])
+
+    def test_find_hf_ggufs(self):
+        import models
+        with tempfile.TemporaryDirectory() as hub:
+            snap = os.path.join(hub, "models--o--r-GGUF", "snapshots", "abc")
+            os.makedirs(snap)
+            for f in ("m-Q4_K_M.gguf", "mmproj-F16.gguf", "README.md"):
+                open(os.path.join(snap, f), "w").close()
+            old, models.HF_HUB = models.HF_HUB, hub
+            try:
+                found = models.find_hf_ggufs()
+            finally:
+                models.HF_HUB = old
+            self.assertEqual([g["name"] for g in found], ["o/r-GGUF/m-Q4_K_M.gguf"])

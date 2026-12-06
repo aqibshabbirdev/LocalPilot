@@ -302,9 +302,14 @@ def update_context(name, size_gb):
 
 
 # ───────────── GGUF models through llama.cpp ─────────────
-LLAMA_LOG = os.path.expanduser("~/Library/Logs/MiniClaude-llama.log")
+LLAMA_LOG = (os.path.expanduser("~/Library/Logs/MiniClaude-llama.log") if sys.platform == "darwin"
+             else os.path.join(__import__("tempfile").gettempdir(), "localpilot-llama.log"))
+MACHINE = "this Mac" if sys.platform == "darwin" else "this computer"
 LLAMA_PID = os.path.join(APP_DIR, "llama-server.pid")
 llama_proc = None
+
+
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0     # Windows: no console window for helper programs
 
 
 def is_gguf(name):
@@ -332,7 +337,9 @@ def kill_orphan_llama():
     try:
         with open(LLAMA_PID) as f:
             pid = int(f.read().strip())
-        cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+        ask = (["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"] if os.name == "nt"
+               else ["ps", "-o", "command=", "-p", str(pid)])
+        cmd = subprocess.run(ask, capture_output=True, text=True, creationflags=NO_WINDOW).stdout
         if "llama-server" in cmd:
             os.kill(pid, signal.SIGTERM)
         os.remove(LLAMA_PID)
@@ -345,15 +352,18 @@ def start_llama(path, ctx):
     global llama_proc
     exe = models.llama_server_path()
     if not exe:
-        raise RuntimeError("llama.cpp is not installed. Run: brew install llama.cpp")
+        raise RuntimeError("llama.cpp is not installed" + (" (brew install llama.cpp)." if sys.platform == "darwin"
+                                                            else ": put llama-server on your PATH."))
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
+    os.makedirs(os.path.dirname(LLAMA_LOG), exist_ok=True)
     log = open(LLAMA_LOG, "w")
     # No -ngl / --n-cpu-moe: llama.cpp fits the model to free memory itself (experts go to CPU when needed).
     llama_proc = subprocess.Popen([exe, "-m", path, "--jinja", "-c", str(ctx), "--host", "127.0.0.1",
                                    "--port", str(port)], stdout=log, stderr=subprocess.STDOUT,
-                                  stdin=subprocess.DEVNULL, start_new_session=True)
+                                  stdin=subprocess.DEVNULL, start_new_session=os.name != "nt",
+                                  creationflags=NO_WINDOW)
     with open(LLAMA_PID, "w") as f:
         f.write(str(llama_proc.pid))
     url = f"http://127.0.0.1:{port}"
@@ -389,12 +399,47 @@ def free_model_memory():
         pass
 
 
+def fetch_gguf(name):
+    """'owner/repo/file.gguf' → local path, downloading the file first if needed (with progress)."""
+    local = models.hf_gguf_local(name)
+    if local:
+        return local
+    repo, fname = models.split_hf_gguf(name)
+    from huggingface_hub import HfApi, hf_hub_download
+    total = 0
+    try:
+        info = HfApi().model_info(repo, files_metadata=True, timeout=15)
+        total = next((f.size or 0 for f in info.siblings if f.rfilename == fname), 0) / 1e9
+    except Exception:
+        pass
+    if total and total > ram_gb() * 0.9:
+        raise RuntimeError(f"{fname} is {total:.1f} GB, too big for {MACHINE}'s {ram_gb():.0f} GB.")
+    done = threading.Event()
+    threading.Thread(target=_watch_download, args=(repo, total, done), daemon=True).start()
+    try:
+        return hf_hub_download(repo, fname)
+    finally:
+        done.set()
+
+
 def load_gguf(name, fallback=None):
     global client, context_info
-    size = os.path.getsize(name) / 1e9
-    label = models.gguf_info(name).get("name") or os.path.basename(name)
+    if models.split_hf_gguf(name):
+        emit_status("loading", f"Getting {os.path.basename(name)}…")
+        try:
+            path = fetch_gguf(name)
+        except Exception as e:
+            traceback.print_exc()
+            emit({"type": "error", "message": f"Could not download {os.path.basename(name)}: {e}"})
+            emit_status("ready" if client else "error", f"Download failed: {e}")
+            emit_models()
+            return
+    else:
+        path = os.path.expanduser(name)
+    size = os.path.getsize(path) / 1e9
+    label = models.gguf_info(path).get("name") or os.path.basename(path)
     if size > ram_gb() * 0.9:
-        emit({"type": "error", "message": f"{label} is {size:.0f} GB, too big for this Mac's {ram_gb():.0f} GB."})
+        emit({"type": "error", "message": f"{label} is {size:.0f} GB, too big for {MACHINE}'s {ram_gb():.0f} GB."})
         emit_models()
         return
     want = int(settings.get("context_tokens") or 0)
@@ -404,7 +449,7 @@ def load_gguf(name, fallback=None):
         free_model_memory()
         stop_llama()
         stop_tunnel()
-        url = start_llama(name, ctx)
+        url = start_llama(path, ctx)
         client = mc.LlamaClient(url, label, 0.6)
         mc.set_context_tokens(ctx)
         context_info = {
@@ -414,7 +459,7 @@ def load_gguf(name, fallback=None):
                         for t in CONTEXT_OPTIONS]}
         settings["model"] = name
         paths = settings.setdefault("model_paths", [])
-        if name not in paths:
+        if not models.split_hf_gguf(name) and name not in paths:
             paths.append(name)
         save_settings()
         emit_status("ready")
@@ -583,6 +628,14 @@ def load_model(name, fallback=None):
         return load_remote(spec, fallback)
     if is_gguf(name):
         return load_gguf(name, fallback)
+    if not models.mlx_ok() and not os.path.isdir(os.path.expanduser(name)):
+        why = ("this is an Intel Mac" if sys.platform == "darwin" and __import__("platform").machine() != "arm64"
+               else "MLX isn't part of this app" if sys.platform == "darwin" else "MLX runs only on Apple Silicon Macs")
+        emit_status("ready" if client else "error",
+                    f"{models.short_label(name)} is an MLX model, and {why}. Open Settings › Models and pick a "
+                    "model under 'Get a model', or connect to a server.")
+        emit_models()
+        return
     size, ram = model_size_gb(name), ram_gb()
     limit = ram * 0.65          # macOS lets the GPU use roughly 2/3 of memory
     if size and size > limit:
@@ -624,6 +677,7 @@ def emit_models():
     limit = ram_gb() * 0.65
     current = settings.get("model", "")
     seen, rows = set(), []
+    mlx = models.mlx_ok()
 
     def add(name, info, source):
         key = os.path.realpath(info["path"])
@@ -631,10 +685,13 @@ def emit_models():
             return
         seen.add(key)
         fits = info["size_gb"] < limit - 0.5
+        why = "" if fits else f"needs ~{info['size_gb']:.0f} GB, {MACHINE} can give ~{limit:.0f} GB"
+        if not mlx:
+            fits, why = False, "MLX model: runs only on Apple Silicon Macs"
         rows.append({"name": name, "label": models.short_label(name), "path": info["path"],
                      "size_gb": info["size_gb"], "tools": info["tools"], "fits": fits, "source": source,
                      "current": name == current or os.path.realpath(os.path.expanduser(current)) == key,
-                     "why": "" if fits else f"needs ~{info['size_gb']:.0f} GB, this Mac can give ~{limit:.0f} GB"})
+                     "why": why})
 
     for m in models.find_downloaded():
         add(m["name"], m, "downloaded")
@@ -643,6 +700,12 @@ def emit_models():
         if info and info["complete"]:
             add(path, info, "folder")
     if models.llama_server_path():
+        for g in models.find_hf_ggufs():
+            fits = g["size_gb"] < ram_gb() * 0.9
+            rows.append({"name": g["name"], "label": g["label"], "path": g["path"], "size_gb": g["size_gb"],
+                         "tools": True, "fits": fits, "source": "downloaded", "current": g["name"] == current,
+                         "why": "" if fits else f"too big for {ram_gb():.0f} GB"})
+            seen.add(os.path.realpath(g["path"]))
         for g in models.find_gguf_files(settings.get("model_paths", [])):
             key = os.path.realpath(g["path"])
             if key in seen:
@@ -660,8 +723,11 @@ def emit_models():
                      "current": current == rid,
                      "detail": f"{r.get('model','?')} on {r.get('ssh_host')}", "why": ""})
     have = {r["name"] for r in rows}
-    rec = [{**r, "fits": r["size_gb"] < limit - 0.5, "downloaded": r["name"] in have} for r in models.RECOMMENDED]
-    emit({"type": "models", "models": rows, "recommended": rec, "limit_gb": round(limit, 1),
+    kind, recs = models.recommended()
+    gguf_limit = ram_gb() * 0.75
+    rec = [{**r, "fits": r["size_gb"] < (gguf_limit if kind == "gguf" else limit - 0.5),
+            "downloaded": r["name"] in have} for r in recs]
+    emit({"type": "models", "models": rows, "recommended": rec, "kind": kind, "limit_gb": round(limit, 1),
           "ssh_hosts": list_ssh_hosts()})
 
 
@@ -1111,7 +1177,9 @@ def handle(cmd):
         if busy.locked():
             return emit({"type": "error", "message": "Wait for the current answer to finish."})
         name = (cmd.get("model") or "").strip()
-        if name.startswith(("/", "~", ".")) or name.lower().endswith(".gguf"):      # a folder the user located
+        if models.split_hf_gguf(name):
+            pass        # a GGUF on Hugging Face: load_gguf downloads it
+        elif name.startswith(("/", "~", ".")) or name.lower().endswith(".gguf"):      # a folder the user located
             try:
                 name = models.resolve_location(name)
             except models.ModelError as e:

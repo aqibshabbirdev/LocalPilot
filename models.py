@@ -3,9 +3,12 @@ Model management: find models on this Mac, check a folder the user picked, list 
 
 A usable model folder has config.json + .safetensors weights (MLX format, e.g. from mlx-community).
 """
+import importlib.util
 import json
 import os
+import platform
 import shutil
+import sys
 
 HF_HUB = os.path.join(os.environ.get("HF_HOME", os.path.expanduser("~/.cache/huggingface")), "hub")
 
@@ -21,14 +24,97 @@ RECOMMENDED = [
     {"name": "mlx-community/Qwen2.5-Coder-14B-Instruct-4bit", "about": "Coding, best quality", "size_gb": 8.3},
 ]
 
+# Where MLX can't run (Intel Macs, Windows, Linux, or an app without MLX): GGUF files for llama.cpp.
+# The name is "<repo>/<file>.gguf"; the engine downloads that one file.
+RECOMMENDED_GGUF = [
+    {"name": "unsloth/Qwen3-1.7B-GGUF/Qwen3-1.7B-Q4_K_M.gguf", "label": "Qwen3-1.7B",
+     "about": "Small and quick, for 8 GB computers", "size_gb": 1.1},
+    {"name": "unsloth/Qwen3-4B-Instruct-2507-GGUF/Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "label": "Qwen3-4B-Instruct-2507",
+     "about": "Fast, good at tools", "size_gb": 2.5},
+    {"name": "bartowski/Qwen2.5-Coder-7B-Instruct-GGUF/Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+     "label": "Qwen2.5-Coder-7B", "about": "Coding, fast", "size_gb": 4.7},
+    {"name": "unsloth/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf", "label": "Qwen3-8B",
+     "about": "Smarter, thinks before answering", "size_gb": 5.0},
+    {"name": "unsloth/Qwen3-14B-GGUF/Qwen3-14B-Q4_K_M.gguf", "label": "Qwen3-14B",
+     "about": "Smartest here, needs 16 GB", "size_gb": 9.0},
+]
+
+
+def mlx_ok():
+    """MLX runs only on Apple Silicon Macs, and only if this app's Python has it."""
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        return False
+    try:
+        return importlib.util.find_spec("mlx_lm") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def recommended():
+    return ("mlx", RECOMMENDED) if mlx_ok() else ("gguf", RECOMMENDED_GGUF)
+
+
+def split_hf_gguf(name):
+    """'owner/repo/file.gguf' → ('owner/repo', 'file.gguf'); None for a path on disk."""
+    n = (name or "").strip()
+    if not n.lower().endswith(".gguf") or os.path.isabs(os.path.expanduser(n)) or re_drive(n):
+        return None
+    parts = n.split("/")
+    if len(parts) < 3 or os.path.exists(os.path.expanduser(n)):
+        return None
+    return "/".join(parts[:2]), "/".join(parts[2:])
+
+
+def re_drive(n):
+    return len(n) > 2 and n[1] == ":" and n[0].isalpha()
+
+
+def hf_gguf_local(name):
+    """Path of an already-downloaded 'owner/repo/file.gguf', or None (no network)."""
+    hf = split_hf_gguf(name)
+    if not hf:
+        return None
+    try:
+        from huggingface_hub import hf_hub_download
+        return hf_hub_download(hf[0], hf[1], local_files_only=True)
+    except Exception:
+        return None
+
+
+def find_hf_ggufs():
+    """GGUF files downloaded into the Hugging Face cache: [{name: 'owner/repo/file.gguf', path, label, size_gb}]."""
+    out = []
+    if not os.path.isdir(HF_HUB):
+        return out
+    for d in sorted(os.listdir(HF_HUB)):
+        if not d.startswith("models--"):
+            continue
+        repo = repo_name_from_cache(d)
+        for snap in _snapshot_dirs(os.path.join(HF_HUB, d))[:1]:
+            for root, _, files in os.walk(snap):
+                for f in files:
+                    p = os.path.join(root, f)
+                    if not f.lower().endswith(".gguf") or not os.path.isfile(p) or "mmproj" in f.lower():
+                        continue
+                    rel = os.path.relpath(p, snap).replace(os.sep, "/")
+                    out.append({"name": f"{repo}/{rel}", "path": p, "label": os.path.splitext(f)[0],
+                                "size_gb": round(os.path.getsize(p) / 1e9, 1)})
+    return out
+
 
 class ModelError(ValueError):
     pass
 
 
+LLAMA_EXE = "llama-server.exe" if os.name == "nt" else "llama-server"
+BUNDLED_LLAMA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "llama", LLAMA_EXE)
+
+
 def llama_server_path():
-    """llama.cpp's server, if installed (the app's PATH may not include Homebrew)."""
-    for p in (shutil.which("llama-server"), "/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"):
+    """llama.cpp's server: the copy shipped with the app, else one installed (the app's PATH may not
+    include Homebrew)."""
+    for p in (BUNDLED_LLAMA, shutil.which("llama-server"), "/opt/homebrew/bin/llama-server",
+              "/usr/local/bin/llama-server"):
         if p and os.path.exists(p):
             return p
     return None
@@ -146,7 +232,7 @@ def resolve_location(path):
             raise ModelError(f"{path} doesn't exist.")
         if llama_server_path():
             return p                      # runs through llama.cpp
-        raise ModelError(gguf_message(p) + " Or install llama.cpp (brew install llama.cpp) to run GGUF files.")
+        raise ModelError(gguf_message(p) + " Or install llama.cpp to run GGUF files.")
     if os.path.isfile(p):
         p = os.path.dirname(p)
     if not os.path.isdir(p):

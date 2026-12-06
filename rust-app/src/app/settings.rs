@@ -204,7 +204,8 @@ impl App {
                 });
 
                 // ───────── downloads ─────────
-                section(ui, p, "Get a model", "Downloads from Hugging Face, then switches to it.");
+                let gguf = self.model_kind == "gguf";
+                section(ui, p, "Get a model", if gguf { "Downloads a GGUF file from Hugging Face and runs it with llama.cpp." } else { "Downloads from Hugging Face, then switches to it." });
                 list_card(ui, p, |ui| {
                     let recs: Vec<_> = self.recommended.iter().filter(|r| !r.downloaded).collect();
                     if recs.is_empty() {
@@ -215,7 +216,8 @@ impl App {
                             divider(ui, p);
                         }
                         let sub = format!("{} · about {:.1} GB", r.about, r.size_gb);
-                        model_row(ui, p, false, r.name.rsplit('/').next().unwrap_or(&r.name), &sub, if r.fits { p.muted } else { p.danger }, |ui| {
+                        let title = if r.label.is_empty() { r.name.rsplit('/').next().unwrap_or(&r.name) } else { &r.label };
+                        model_row(ui, p, false, title, &sub, if r.fits { p.muted } else { p.danger }, |ui| {
                             if ui.add_enabled(r.fits && idle, secondary(p, "Download")).clicked() {
                                 use_model = Some(r.name.clone());
                             }
@@ -226,7 +228,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.settings.custom_hf)
-                            .hint_text("Any Hugging Face name, e.g. mlx-community/…-4bit")
+                            .hint_text(if gguf { "Any GGUF on Hugging Face: owner/repo/file.gguf" } else { "Any Hugging Face name, e.g. mlx-community/…-4bit" })
                             .margin(Margin::symmetric(10, 6))
                             .desired_width((ui.available_width() - 110.0).max(120.0)),
                     );
@@ -236,7 +238,11 @@ impl App {
                         self.settings.custom_hf.clear();
                     }
                 });
-                ui.hyperlink_to(RichText::new("Browse MLX models on Hugging Face").size(12.5), "https://huggingface.co/mlx-community");
+                if gguf {
+                    ui.hyperlink_to(RichText::new("Browse GGUF models on Hugging Face").size(12.5), "https://huggingface.co/models?library=gguf");
+                } else {
+                    ui.hyperlink_to(RichText::new("Browse MLX models on Hugging Face").size(12.5), "https://huggingface.co/mlx-community");
+                }
             }
             1 => {
                 let c = &self.context;

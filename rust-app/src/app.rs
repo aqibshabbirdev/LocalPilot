@@ -104,6 +104,7 @@ struct ModelRow {
 
 struct Recommended {
     name: String,
+    label: String,
     about: String,
     size_gb: f64,
     fits: bool,
@@ -230,6 +231,7 @@ pub struct App {
     md: CommonMarkCache,
     scroll_to_end: bool,
     recommended: Vec<Recommended>,
+    model_kind: String, // "mlx" or "gguf": what "Get a model" downloads on this computer
     ssh_hosts: Vec<String>,
     probe: Option<Probe>,
     context: ContextInfo,
@@ -319,6 +321,7 @@ impl App {
             md: CommonMarkCache::default(),
             scroll_to_end: false,
             recommended: vec![],
+            model_kind: String::new(),
             ssh_hosts: vec![],
             probe: None,
             context: ContextInfo::default(),
@@ -576,6 +579,7 @@ impl App {
                             a.iter()
                                 .map(|r| Recommended {
                                     name: s(r, "name"),
+                                    label: s(r, "label"),
                                     about: s(r, "about"),
                                     size_gb: r["size_gb"].as_f64().unwrap_or(0.0),
                                     fits: r["fits"].as_bool().unwrap_or(true),
@@ -588,6 +592,7 @@ impl App {
                         self.ssh_hosts = h.iter().filter_map(|x| x.as_str().map(String::from)).collect();
                     }
                     self.limit_gb = ev["limit_gb"].as_f64().unwrap_or(self.limit_gb);
+                    self.model_kind = s(&ev, "kind");
                 }
                 "remote_probe" => {
                     let models: Vec<String> = ev["models"]
