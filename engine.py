@@ -526,6 +526,22 @@ def stop_tunnel():
     tunnel_proc = None
 
 
+def ssh_hint(err, ssh_host):
+    """ssh's error, plus what to do about the common ones."""
+    host = ssh_host.split("@")[-1]
+    last = " ".join(l.strip() for l in err.strip().splitlines() if l.strip() and not l.startswith("@"))[-240:]
+    if "IDENTIFICATION HAS CHANGED" in err or "Host key verification failed" in err:
+        return (f"{last} The server's key doesn't match the one saved on this computer (it was reinstalled, or "
+                f"the address now belongs to another machine). If you trust it, run in a terminal: "
+                f"ssh-keygen -R {host}  then: ssh {ssh_host}  and answer yes.")
+    if "Permission denied" in err:
+        return (f"{last} The server wants a password, and this app can only log in with a key. In a terminal run: "
+                f"ssh-keygen -t ed25519  (press Enter at each question), then: ssh-copy-id {ssh_host}")
+    if "timed out" in err or "No route to host" in err or "Could not resolve" in err:
+        return f"{last} Is the server on and on the same network? Check its address."
+    return last
+
+
 def open_tunnel(ssh_host, remote_host, remote_port, keep=False, timeout=25):
     """Open an SSH local-forward to a server on the Ubuntu box. Returns (proc, url)."""
     global tunnel_proc
@@ -533,16 +549,19 @@ def open_tunnel(ssh_host, remote_host, remote_port, keep=False, timeout=25):
         sk.bind(("127.0.0.1", 0))
         lport = sk.getsockname()[1]
     proc = subprocess.Popen(
-        ["ssh", "-N", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
+        # accept-new: trust a server the first time (there's no one to answer ssh's yes/no here),
+        # but still refuse one whose key has changed since.
+        ["ssh", "-N", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ExitOnForwardFailure=yes",
          "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=3",
          "-L", f"127.0.0.1:{lport}:{remote_host}:{remote_port}", ssh_host],
-        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, start_new_session=True)
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+        start_new_session=os.name != "nt", creationflags=NO_WINDOW)
     url = f"http://127.0.0.1:{lport}"
     deadline = time.time() + timeout
     while time.time() < deadline:
         if proc.poll() is not None:
-            err = (proc.stderr.read() or b"").decode("utf-8", "replace")[-200:] if proc.stderr else ""
-            raise RuntimeError(f"SSH tunnel to {ssh_host} failed. {err.strip()}")
+            err = (proc.stderr.read() or b"").decode("utf-8", "replace") if proc.stderr else ""
+            raise RuntimeError(f"SSH to {ssh_host} failed. " + ssh_hint(err, ssh_host))
         try:
             with socket.create_connection(("127.0.0.1", lport), timeout=1):
                 pass
