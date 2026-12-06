@@ -80,23 +80,39 @@ jobs:
           files: dist/LocalPilot-windows-x64.zip
 
   macos:
-    name: Build LocalPilot for macOS (Apple Silicon)
-    runs-on: macos-latest
+    name: Build LocalPilot for macOS (${{ matrix.label }})
+    runs-on: macos-latest # Apple Silicon; the Intel build is cross-compiled and checked under Rosetta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: Apple Silicon, target: aarch64-apple-darwin, file: LocalPilot-macos-arm64.zip }
+          - { label: Intel, target: x86_64-apple-darwin, file: LocalPilot-macos-intel.zip }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust-app
+          key: ${{ matrix.target }}
+
+      - name: Rosetta, to run the Intel Python while packaging
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
 
       - name: Build the .app
+        env:
+          TARGET: ${{ matrix.target }}
         run: bash rust-app/bundle_mac.sh
 
       - name: Put the engine and a private Python inside the .app
         run: |
           set -euo pipefail
+          lipo -archs rust-app/LocalPilot.app/Contents/MacOS/localpilot
           engine=rust-app/LocalPilot.app/Contents/Resources/engine
-          bash packaging/unix/add_engine.sh "$engine" aarch64-apple-darwin
+          bash packaging/unix/add_engine.sh "$engine" ${{ matrix.target }}
           # ad-hoc sign Python's binaries, then the app itself (no Developer ID: users right-click > Open once)
           find "$engine/python" -type f \( -perm -u+x -o -name "*.so" -o -name "*.dylib" \) -print0 |
             while IFS= read -r -d '' f; do
@@ -105,18 +121,18 @@ jobs:
           codesign --force --sign - rust-app/LocalPilot.app
           codesign --verify --verbose rust-app/LocalPilot.app
           mkdir -p dist
-          ditto -c -k --keepParent rust-app/LocalPilot.app dist/LocalPilot-macos-arm64.zip
+          ditto -c -k --keepParent rust-app/LocalPilot.app "dist/${{ matrix.file }}"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: LocalPilot-macos-arm64
-          path: dist/LocalPilot-macos-arm64.zip
+          name: ${{ matrix.file }}
+          path: dist/${{ matrix.file }}
 
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/LocalPilot-macos-arm64.zip
+          files: dist/${{ matrix.file }}
 
   linux:
     name: Build LocalPilot for Linux (x86_64)

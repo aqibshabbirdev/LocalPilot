@@ -2,10 +2,15 @@
 # Wraps the Rust binary in a macOS .app (bundle id, Local Network permission text).
 set -euo pipefail
 cd "$(dirname "$0")"
-cargo build --release
+# TARGET=x86_64-apple-darwin builds for Intel Macs (cross-compiled); default is this Mac's own CPU
+if [ -n "${TARGET:-}" ]; then
+  cargo build --release --target "$TARGET"; BIN="target/$TARGET/release/localpilot"
+else
+  cargo build --release; BIN=target/release/localpilot
+fi
 APP=LocalPilot.app
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS"
-cp target/release/localpilot "$APP/Contents/MacOS/localpilot"
+cp "$BIN" "$APP/Contents/MacOS/localpilot"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
