@@ -316,7 +316,7 @@ def list_dir(path="."):
        "offset": {"type": "integer", "description": "skip this many entries (from next_offset)"}},
       required=["pattern"])
 def _py_grep(pattern, root, mode, glob, ignore_case):
-    """grep -rn in Python, for computers with neither rg nor grep (Windows without Git's tools on PATH)."""
+    """grep -rn in Python, for computers without ripgrep."""
     import fnmatch
     try:
         rx = re.compile(pattern, re.I if ignore_case else 0)
@@ -354,28 +354,21 @@ def _py_grep(pattern, root, mode, glob, ignore_case):
 def grep(pattern, path=".", output_mode="content", glob=None, ignore_case=False, head_limit=200, offset=0):
     rg = shutil.which("rg")
     mode = {"files_with_matches": "files", "files_with_match": "files", "l": "files"}.get(output_mode, output_mode)
-    if not rg and not shutil.which("grep"):
+    if not rg:      # Python's regex, so patterns like \d mean the same everywhere (GNU grep -E has no \d)
         found, err = _py_grep(pattern, resolve(path), mode, glob, ignore_case)
         if err:
             return err
         base = CWD + os.sep
         lines = [l.replace(base, "", 1) for l in found]
         return page(lines, offset, head_limit) if lines else "No matches."
-    if rg:
-        cmd = [rg, "--no-heading", "--color=never", "-n", "--sort=path", "--max-columns=500",
-               "--max-columns-preview"]
-        cmd += {"files": ["-l"], "count": ["-c"]}.get(mode, [])
-        cmd += ["-i"] if ignore_case else []
-        cmd += ["-g", glob] if glob else []
-        for d in (".git", "node_modules", ".venv", "Library", "Temp"):
-            cmd += ["-g", f"!{d}/"]
-        cmd += ["-e", pattern, resolve(path)]
-    else:
-        cmd = ["grep", "-rIE", "--exclude-dir=.git", "--exclude-dir=node_modules", "--exclude-dir=.venv"]
-        cmd += {"files": ["-l"], "count": ["-c"]}.get(mode, ["-n"])
-        cmd += ["-i"] if ignore_case else []
-        cmd += [f"--include={glob}"] if glob else []
-        cmd += ["-e", pattern, resolve(path)]
+    cmd = [rg, "--no-heading", "--color=never", "-n", "--sort=path", "--max-columns=500",
+           "--max-columns-preview"]
+    cmd += {"files": ["-l"], "count": ["-c"]}.get(mode, [])
+    cmd += ["-i"] if ignore_case else []
+    cmd += ["-g", glob] if glob else []
+    for d in (".git", "node_modules", ".venv", "Library", "Temp"):
+        cmd += ["-g", f"!{d}/"]
+    cmd += ["-e", pattern, resolve(path)]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
     timed_out = False
     try:

@@ -528,8 +528,8 @@ class TestSSHHint(unittest.TestCase):
     def test_hints(self):
         import engine
         self.assertIn("ssh-keygen -R 10.0.0.5", engine.ssh_hint("Host key verification failed.\n", "me@10.0.0.5"))
-        self.assertIn("ssh-copy-id me@10.0.0.5",
-                      engine.ssh_hint("me@10.0.0.5: Permission denied (publickey).\n", "me@10.0.0.5"))
+        hint = engine.ssh_hint("me@10.0.0.5: Permission denied (publickey).\n", "me@10.0.0.5")
+        self.assertIn("authorized_keys" if os.name == "nt" else "ssh-copy-id me@10.0.0.5", hint)
         self.assertIn("same network", engine.ssh_hint("ssh: connect to host x port 22: Operation timed out", "x"))
 
 
