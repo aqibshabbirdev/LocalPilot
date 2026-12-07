@@ -531,3 +531,26 @@ class TestSSHHint(unittest.TestCase):
         self.assertIn("ssh-copy-id me@10.0.0.5",
                       engine.ssh_hint("me@10.0.0.5: Permission denied (publickey).\n", "me@10.0.0.5"))
         self.assertIn("same network", engine.ssh_hint("ssh: connect to host x port 22: Operation timed out", "x"))
+
+
+class TestPyGrep(unittest.TestCase):
+    def test_fallback_without_grep(self):
+        import mini_claude as mc
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "a.py"), "w") as f:
+            f.write("x = 1\nvalue = 42\n")
+        with open(os.path.join(d, "b.bin"), "wb") as f:
+            f.write(b"\0\0value = 42")
+        old_cwd, old_which = mc.CWD, mc.shutil.which
+        mc.CWD = d
+        mc.shutil.which = lambda name: None
+        try:
+            self.assertIn("a.py:2:value = 42", mc.grep(r"value = \d+"))
+            self.assertNotIn("b.bin", mc.grep(r"value"))
+            self.assertIn("a.py", mc.grep("VALUE", output_mode="files", ignore_case=True))
+            self.assertIn("a.py:1", mc.grep("value", output_mode="count"))
+            self.assertEqual(mc.grep("nothing-here"), "No matches.")
+            self.assertIn("bad pattern", mc.grep("(unclosed"))
+        finally:
+            mc.CWD, mc.shutil.which = old_cwd, old_which
+            shutil.rmtree(d, ignore_errors=True)

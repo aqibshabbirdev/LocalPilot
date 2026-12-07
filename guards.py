@@ -405,8 +405,8 @@ def syntax_check(path):
             r = subprocess.run(["node", "--check", path], capture_output=True, text=True, timeout=15)
             if r.returncode:
                 return (r.stderr or r.stdout).strip().splitlines()[-1][:300]
-        elif ext in (".sh", ".bash", ".zsh"):
-            r = subprocess.run(["bash", "-n", path], capture_output=True, text=True, timeout=15)
+        elif ext in (".sh", ".bash", ".zsh") and (os.name != "nt" or "system32" not in (shutil.which("bash") or "system32").lower()):
+            r = subprocess.run([shutil.which("bash") or "bash", "-n", path], capture_output=True, text=True, timeout=15)
             if r.returncode:
                 return r.stderr.strip()[:300]
         elif ext in BRACE_LANGS:

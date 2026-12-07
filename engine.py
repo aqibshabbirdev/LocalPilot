@@ -307,6 +307,8 @@ LLAMA_LOG = (os.path.expanduser("~/Library/Logs/MiniClaude-llama.log") if sys.pl
 MACHINE = "this Mac" if sys.platform == "darwin" else "this computer"
 LLAMA_PID = os.path.join(APP_DIR, "llama-server.pid")
 llama_proc = None
+load_lock = threading.RLock()      # one model load at a time (startup load vs. a click in Settings)
+shutting_down = threading.Event()
 
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0     # Windows: no console window for helper programs
@@ -360,16 +362,16 @@ def start_llama(path, ctx):
     os.makedirs(os.path.dirname(LLAMA_LOG), exist_ok=True)
     log = open(LLAMA_LOG, "w")
     # No -ngl / --n-cpu-moe: llama.cpp fits the model to free memory itself (experts go to CPU when needed).
-    llama_proc = subprocess.Popen([exe, "-m", path, "--jinja", "-c", str(ctx), "--host", "127.0.0.1",
+    proc = llama_proc = subprocess.Popen([exe, "-m", path, "--jinja", "-c", str(ctx), "--host", "127.0.0.1",
                                    "--port", str(port)], stdout=log, stderr=subprocess.STDOUT,
                                   stdin=subprocess.DEVNULL, start_new_session=os.name != "nt",
                                   creationflags=NO_WINDOW)
     with open(LLAMA_PID, "w") as f:
-        f.write(str(llama_proc.pid))
+        f.write(str(proc.pid))
     url = f"http://127.0.0.1:{port}"
     import urllib.request
     for _ in range(600):                       # up to ~5 minutes for a big file
-        if llama_proc.poll() is not None:
+        if proc.poll() is not None or shutting_down.is_set():
             break
         try:
             with urllib.request.urlopen(url + "/health", timeout=2) as r:
@@ -464,6 +466,8 @@ def load_gguf(name, fallback=None):
         save_settings()
         emit_status("ready")
     except Exception as e:
+        if shutting_down.is_set():
+            return
         traceback.print_exc()
         emit({"type": "error", "message": f"Could not start {label}: {e}"})
         if fallback and fallback != name:
@@ -535,8 +539,10 @@ def ssh_hint(err, ssh_host):
                 f"the address now belongs to another machine). If you trust it, run in a terminal: "
                 f"ssh-keygen -R {host}  then: ssh {ssh_host}  and answer yes.")
     if "Permission denied" in err:
+        copy = (f'type $env:USERPROFILE\\.ssh\\id_ed25519.pub | ssh {ssh_host} "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"'
+                if os.name == "nt" else f"ssh-copy-id {ssh_host}")
         return (f"{last} The server wants a password, and this app can only log in with a key. In a terminal run: "
-                f"ssh-keygen -t ed25519  (press Enter at each question), then: ssh-copy-id {ssh_host}")
+                f"ssh-keygen -t ed25519  (press Enter at each question), then: {copy}")
     if "timed out" in err or "No route to host" in err or "Could not resolve" in err:
         return f"{last} Is the server on and on the same network? Check its address."
     return last
@@ -637,6 +643,13 @@ def load_remote(spec, fallback=None):
 
 def load_model(name, fallback=None):
     """Load a model (downloading it first if needed). If it fails, go back to `fallback`."""
+    if shutting_down.is_set():
+        return
+    with load_lock:
+        return _load_model(name, fallback)
+
+
+def _load_model(name, fallback=None):
     global client
     if str(name).startswith("remote:"):
         spec = _remote_by_id(name.split(":", 1)[1])
@@ -1269,6 +1282,7 @@ def main():
         except Exception as e:
             traceback.print_exc()
             emit({"type": "error", "message": f"Bad command: {e}"})
+    shutting_down.set()
     stop_flag.set()
     perms.cancel_all()
     ext.stop_mcp()

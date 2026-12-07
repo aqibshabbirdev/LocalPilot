@@ -272,7 +272,14 @@ fn user_name() -> String {
 /// "Good morning" / "Good afternoon" / "Good evening" from the local clock.
 fn greeting_word() -> String {
     let hour = if cfg!(windows) {
-        std::process::Command::new("powershell").args(["-NoProfile", "-Command", "(Get-Date).Hour"]).output().ok()
+        let mut c = std::process::Command::new("powershell");
+        c.args(["-NoProfile", "-Command", "(Get-Date).Hour"]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000); // no console window flashing up at start
+        }
+        c.output().ok()
     } else {
         std::process::Command::new("date").arg("+%H").output().ok()
     }

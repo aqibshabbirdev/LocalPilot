@@ -315,9 +315,52 @@ def list_dir(path="."):
        "head_limit": {"type": "integer", "description": "entries per page (default 200, 0 = no limit)"},
        "offset": {"type": "integer", "description": "skip this many entries (from next_offset)"}},
       required=["pattern"])
+def _py_grep(pattern, root, mode, glob, ignore_case):
+    """grep -rn in Python, for computers with neither rg nor grep (Windows without Git's tools on PATH)."""
+    import fnmatch
+    try:
+        rx = re.compile(pattern, re.I if ignore_case else 0)
+    except re.error as e:
+        return None, f"ERROR: bad pattern: {e}"
+    skip = {".git", "node_modules", ".venv", "Library", "Temp"}
+    files = [root] if os.path.isfile(root) else []
+    if not files:
+        for d, dirs, names in os.walk(root):
+            dirs[:] = sorted(x for x in dirs if x not in skip)
+            files += [os.path.join(d, n) for n in sorted(names) if not glob or fnmatch.fnmatch(n, glob)]
+    out, start = [], time.time()
+    for f in files:
+        if time.time() - start > 20:
+            break
+        try:
+            with open(f, "rb") as fh:
+                data = fh.read(5_000_000)
+        except OSError:
+            continue
+        if b"\0" in data[:4096]:
+            continue                                  # binary
+        hits = [(i, l) for i, l in enumerate(data.decode("utf-8", "replace").splitlines(), 1) if rx.search(l)]
+        if not hits:
+            continue
+        if mode == "files":
+            out.append(f)
+        elif mode == "count":
+            out.append(f"{f}:{len(hits)}")
+        else:
+            out += [f"{f}:{i}:{l[:500]}" for i, l in hits]
+    return out, None
+
+
 def grep(pattern, path=".", output_mode="content", glob=None, ignore_case=False, head_limit=200, offset=0):
     rg = shutil.which("rg")
     mode = {"files_with_matches": "files", "files_with_match": "files", "l": "files"}.get(output_mode, output_mode)
+    if not rg and not shutil.which("grep"):
+        found, err = _py_grep(pattern, resolve(path), mode, glob, ignore_case)
+        if err:
+            return err
+        base = CWD + os.sep
+        lines = [l.replace(base, "", 1) for l in found]
+        return page(lines, offset, head_limit) if lines else "No matches."
     if rg:
         cmd = [rg, "--no-heading", "--color=never", "-n", "--sort=path", "--max-columns=500",
                "--max-columns-preview"]

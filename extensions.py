@@ -551,7 +551,7 @@ class Jobs:
                 f"The command is still running in the background (it was NOT stopped).\n"
                 f"Output so far: {d}/stdout.txt and stderr.txt; state in {d}/status.json.\n"
                 f"You will get a notification with the exit code and output when it finishes, so don't poll.\n"
-                f"To stop it: kill -- -{proc.pid}")
+                + (f"To stop it: taskkill /F /T /PID {proc.pid}" if os.name == "nt" else f"To stop it: kill -- -{proc.pid}"))
 
     def _status(self, job, state):
         try:
@@ -636,7 +636,8 @@ class MCPServer:
         if self.spec.get("url"):
             self._init(timeout)
             return
-        cmd = [self.spec["command"]] + list(self.spec.get("args") or [])
+        exe = self.spec["command"]
+        cmd = [shutil.which(exe) or exe] + list(self.spec.get("args") or [])     # Windows: npx → npx.cmd
         env = dict(os.environ, **{k: str(v) for k, v in (self.spec.get("env") or {}).items()})
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                      env=env, cwd=self.spec.get("cwd") or None, start_new_session=True)

@@ -189,6 +189,41 @@ jobs:
         with:
           files: dist/LocalPilot-linux-x86_64.tar.gz
 
+  windows-e2e:
+    name: Windows end-to-end (packaged app)
+    needs: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: LocalPilot-windows-x64
+      - name: Unzip the package
+        shell: pwsh
+        run: Expand-Archive LocalPilot-windows-x64.zip -DestinationPath pkg
+
+      - name: Engine, tools and a GGUF model with the bundled llama-server
+        shell: pwsh
+        run: |
+          & pkg/LocalPilot/engine/python/python.exe packaging/e2e/engine_e2e.py pkg/LocalPilot/engine
+          if ($LASTEXITCODE -ne 0) { throw "end-to-end check failed" }
+
+      - name: The app starts, stays up and starts its engine
+        shell: pwsh
+        run: |
+          $app = Start-Process pkg/LocalPilot/LocalPilot.exe -PassThru
+          Start-Sleep 25
+          $alive = -not $app.HasExited
+          $engine = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id)" |
+            Where-Object { $_.Name -eq "python.exe" }
+          Write-Host "app running: $alive"
+          Write-Host "engine: $($engine.CommandLine)"
+          $log = Join-Path $env:TEMP "localpilot-engine.log"
+          if (Test-Path $log) { Get-Content $log -Tail 30 }
+          if ($alive) { Stop-Process -Id $app.Id -Force }
+          if (-not $alive) { throw "LocalPilot.exe exited early (code $($app.ExitCode))" }
+          if (-not $engine) { throw "the app did not start its engine" }
+
   engine-tests:
     name: Engine tests on Windows
     runs-on: windows-latest
