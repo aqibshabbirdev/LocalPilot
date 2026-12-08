@@ -908,6 +908,13 @@ fn activity_summary(tools: &[&Item]) -> String {
             "web_fetch" => ("read a web page", "read {} web pages"),
             "todo_write" => ("updated the plan", "updated the plan {} times"),
             "remember" => ("saved a memory", "saved {} memories"),
+            "desktop_open" => ("opened an app", "opened {} apps"),
+            "desktop_read" | "desktop_apps" => ("looked at an app", "looked at apps {} times"),
+            "desktop_click" => ("clicked", "clicked {} times"),
+            "desktop_type" => ("typed text", "typed {} times"),
+            "desktop_key" => ("pressed keys", "pressed keys {} times"),
+            "desktop_menu" => ("used a menu", "used menus {} times"),
+            "applescript" => ("ran an AppleScript", "ran {} AppleScripts"),
             _ => ("used a tool", "used tools {} times"),
         };
         if n == 1 { one.to_string() } else { many.replace("{}", &n.to_string()) }
@@ -934,10 +941,13 @@ fn activity_summary(tools: &[&Item]) -> String {
 
 fn tool_subject(it: &Item) -> String {
     let args: Value = serde_json::from_str(&it.tool_args).unwrap_or(json!({}));
-    for k in ["command", "path", "pattern", "url", "query", "fact"] {
+    for k in ["command", "path", "pattern", "url", "query", "fact", "keys", "text", "app", "script"] {
         if let Some(v) = args.get(k).and_then(|v| v.as_str()) {
             return v.to_string();
         }
+    }
+    if let Some(n) = args.get("element").and_then(|v| v.as_i64()) {
+        return format!("[{n}]");
     }
     String::new()
 }
@@ -1703,6 +1713,14 @@ fn tool_card(ui: &mut egui::Ui, t: &Item, p: &Palette) {
         "web_fetch" => ("🌐", "Read"),
         "todo_write" => ("☑", "Plan"),
         "remember" => ("🔖", "Remembered"),
+        "desktop_open" => ("🖥", "Opened"),
+        "desktop_apps" => ("🖥", "Listed apps"),
+        "desktop_read" => ("🖥", "Looked at"),
+        "desktop_click" => ("🖥", "Clicked"),
+        "desktop_type" => ("⌨", "Typed"),
+        "desktop_key" => ("⌨", "Pressed"),
+        "desktop_menu" => ("🖥", "Menu"),
+        "applescript" => ("🖥", "AppleScript"),
         _ => ("🔧", t.tool_name.as_str()),
     };
     let status = if t.permission_id.is_some() {

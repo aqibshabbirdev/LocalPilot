@@ -776,5 +776,71 @@ class TestContext(unittest.TestCase):
         self.assertFalse(guards.compact_messages(msgs, 1000))
 
 
+import desktop  # noqa: E402
+
+
+class TestDesktop(unittest.TestCase):
+    """Mac app control: key parsing and the safety gate (no Accessibility permission needed)."""
+
+    def test_parse_combo(self):
+        self.assertEqual(desktop.parse_combo("cmd+shift+s"), ((1, 0x100000 | 0x20000), None))
+        self.assertEqual(desktop.parse_combo("Return"), ((36, 0), None))
+        self.assertIsNone(desktop.parse_combo("hyper+x")[0])
+        self.assertIsNone(desktop.parse_combo("cmd+")[0])
+
+    def test_danger_words(self):
+        self.assertTrue(desktop.describe_target("desktop_menu", {"app": "Mail", "path": "Message > Send"})[1])
+        self.assertFalse(desktop.describe_target("desktop_menu", {"app": "Notes", "path": "File > New Note"})[1])
+        self.assertTrue(desktop.describe_target("desktop_key", {"app": "WhatsApp", "keys": "return"})[1])
+        self.assertFalse(desktop.describe_target("desktop_key", {"app": "TextEdit", "keys": "return"})[1])
+        self.assertTrue(desktop.describe_target("applescript", {"script": 'tell app "Finder" to delete x'})[1])
+
+    @unittest.skipUnless(desktop.AVAILABLE, "macOS only")
+    def test_dangerous_action_asks_even_in_yolo(self):
+        perms = mc.Permissions(yolo=True)
+        verdict, why = perms.check("desktop_menu", {"app": "Mail", "path": "Message > Send"})
+        self.assertEqual(verdict, "ask")
+        self.assertIn("Send", why)
+        self.assertEqual(perms.check("desktop_menu", {"app": "Notes", "path": "File > New Note"})[0], "allow")
+
+    @unittest.skipUnless(desktop.AVAILABLE, "macOS only")
+    def test_strict_mode_asks_with_description(self):
+        verdict, why = mc.Permissions().check("desktop_open", {"app": "Notes"})
+        self.assertEqual(verdict, "ask")
+        self.assertIn("Notes", why)
+        self.assertEqual(mc.Permissions().check("desktop_read", {"app": "Notes"})[0], "allow")
+
+    @unittest.skipUnless(desktop.AVAILABLE, "macOS only")
+    def test_prompt_and_tools(self):
+        self.assertIn("desktop_read", mc.TOOLS)
+        self.assertIn("Using Mac apps", mc.system_prompt())
+        self.assertNotIn("Using Mac apps", mc.system_prompt(["read_file"]))
+
+    def test_running_apps_parses_both_layouts(self):
+        sample = (' 1) "Finder" ASN:0x0-0x1:\n    pid = 915 token=[sess=1 pid=915] type="Foreground" flavor=3\n'
+                  ' 2) "Dock" ASN:0x0-0x2:\n    pid = 913 token=[sess=1 pid=913] type="UIElement"\n'
+                  '51) "TextEdit" ASN:0x0-0x3:\n    bundleID="com.apple.TextEdit"\n'
+                  ' token=[sess=100020 pid=15350 uid:501] type="Foreground" flavor=3\n')
+        real = desktop.subprocess.run
+        desktop.subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, sample, "")
+        try:
+            self.assertEqual(desktop.running_apps(), [("Finder", 915), ("TextEdit", 15350)])
+            self.assertEqual(desktop.find_app("textedit"), ("TextEdit", 15350))
+        finally:
+            desktop.subprocess.run = real
+
+    def test_reading_the_screen_again_is_not_a_loop(self):
+        lg = guards.LoopGuard()
+        lg.record("desktop_read", {"app": "Notes"})
+        self.assertFalse(lg.is_repeat("desktop_read", {"app": "Notes"}))
+        lg.record("desktop_read", {"app": "Notes"})
+        self.assertTrue(lg.is_repeat("desktop_read", {"app": "Notes"}))        # a third look, nothing changed
+        lg.record("desktop_click", {"element": 3})
+        self.assertFalse(lg.is_repeat("desktop_read", {"app": "Notes"}))       # after an action: look again
+
+    def test_aliases(self):
+        self.assertEqual(guards.resolve_tool_name("click", {"desktop_click": 1}), "desktop_click")
+
+
 if __name__ == "__main__":
     unittest.main()

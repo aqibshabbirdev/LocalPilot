@@ -36,6 +36,12 @@ TOOL_ALIASES = {
     "glob": ["find", "find_files", "search_file_names", "glob_files"],
     "browser_open": ["open_url", "browse", "visit", "navigate", "web_open", "fetch_url"],
     "browser_read": ["read_page", "get_page", "page_text"],
+    "desktop_read": ["read_screen", "ui_read", "read_app", "screen_read", "get_ui", "read_window"],
+    "desktop_click": ["click", "ui_click", "press_button", "click_button", "tap"],
+    "desktop_type": ["type_text", "ui_type", "enter_text", "input_text", "type"],
+    "desktop_key": ["press_key", "key", "hotkey", "keypress", "shortcut"],
+    "desktop_open": ["open_app", "launch_app", "start_app", "launch"],
+    "desktop_menu": ["menu", "click_menu", "choose_menu", "menu_click"],
 }
 
 
@@ -161,7 +167,11 @@ def classify_command(cmd):
 
 
 # ───────────────────────── loop guard ─────────────────────────
-STATE_CHANGING = {"write_file", "edit_file", "bash", "browser_open"}
+STATE_CHANGING = {"write_file", "edit_file", "bash", "browser_open", "desktop_click", "desktop_type",
+                  "desktop_key", "desktop_menu", "desktop_open", "applescript"}
+
+
+LOOK_AGAIN = {"desktop_read", "desktop_apps"}
 
 
 class LoopGuard:
@@ -170,14 +180,21 @@ class LoopGuard:
     def __init__(self):
         self.version = 0
         self.seen = {}
+        self.looks = {}       # desktop_read etc.: (version, times looked at this version)
 
     def key(self, name, args):
         return name + ":" + json.dumps(args, sort_keys=True, ensure_ascii=False)
 
     def is_repeat(self, name, args):
+        if name in LOOK_AGAIN:          # the screen can change by itself: one more look is fine, not a loop
+            return self.looks.get(self.key(name, args), (None, 0)) == (self.version, 2)
         return self.seen.get(self.key(name, args)) == self.version
 
     def record(self, name, args):
+        if name in LOOK_AGAIN:
+            k = self.key(name, args)
+            v, n = self.looks.get(k, (None, 0))
+            self.looks[k] = (self.version, n + 1 if v == self.version else 1)
         if name in STATE_CHANGING:
             self.version += 1
         self.seen[self.key(name, args)] = self.version
