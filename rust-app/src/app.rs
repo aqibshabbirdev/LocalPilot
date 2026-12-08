@@ -1335,7 +1335,7 @@ impl App {
                                 st.text_styles.insert(TextStyle::Body, theme::serif(16.0));
                                 st.text_styles.insert(TextStyle::Heading, theme::serif(22.0));
                                 st.spacing.item_spacing.y = 9.0;
-                                CommonMarkViewer::new().show(ui, &mut self.md, &it.text);
+                                CommonMarkViewer::new().show(ui, &mut self.md, &unescape_newlines(&it.text));
                             })
                             .response;
                         // Copy + stats under each finished answer (always on the last, on hover for others)
@@ -1351,7 +1351,7 @@ impl App {
                                         .on_hover_text("Copy this answer")
                                         .clicked()
                                     {
-                                        ui.ctx().copy_text(it.text.clone());
+                                        ui.ctx().copy_text(unescape_newlines(&it.text).into_owned());
                                         self.copied = Some((i, now));
                                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(1600));
                                     }
@@ -1944,5 +1944,62 @@ impl App {
                 });
             });
         result
+    }
+}
+
+/// Some fine-tuned models write a literal "\\n" instead of a line break. In prose (not in ``` blocks or
+/// `inline code`), turn those into real line breaks, but only when there are two or more, so a lone
+/// path such as C:\\new is left alone.
+fn unescape_newlines(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.matches("\\n").count() < 2 {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut in_fence = false;
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            out.push_str(line);
+            continue;
+        }
+        if in_fence {
+            out.push_str(line);
+            continue;
+        }
+        for (j, part) in line.split('`').enumerate() {
+            if j > 0 {
+                out.push('`');
+            }
+            if j % 2 == 0 {
+                out.push_str(&part.replace("\\n", "\n"));
+            } else {
+                out.push_str(part);
+            }
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+#[cfg(test)]
+mod unescape_tests {
+    use super::unescape_newlines;
+
+    #[test]
+    fn prose_gets_line_breaks() {
+        assert_eq!(unescape_newlines("a:\\n\\n- b\\n- c"), "a:\n\n- b\n- c");
+    }
+
+    #[test]
+    fn code_is_left_alone() {
+        let t = "x\\ny\\n`printf(\"\\n\")`\n```\nputs(\"\\n\")\n```";
+        assert_eq!(unescape_newlines(t), "x\ny\n`printf(\"\\n\")`\n```\nputs(\"\\n\")\n```");
+    }
+
+    #[test]
+    fn single_escape_is_kept() {
+        assert_eq!(unescape_newlines("open C:\\new"), "open C:\\new");
     }
 }

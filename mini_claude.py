@@ -842,6 +842,7 @@ class MLXClient:
         from mlx_lm import load
         from mlx_lm.sample_utils import make_sampler
         print(color(f"Loading {model_path} with MLX…", "dim"), flush=True)
+        self.label = os.path.basename(os.path.normpath(model_path))
         if model_path.lower().endswith(".gguf"):
             raise ValueError("MLX can't load .gguf files. Use an MLX model (e.g. mlx-community/Qwen3-14B-4bit) "
                              "or run the gguf with llama-server and --backend server.")
@@ -1041,15 +1042,22 @@ def parse_inline_tool_calls(content):
 
 
 # ───────────────────────── the agent loop ─────────────────────────
-def system_prompt(tool_names=None, subagent=None):
+def system_prompt(tool_names=None, subagent=None, model_name=""):
     names = set(tool_names if tool_names is not None else TOOLS)
     if subagent:
         return (f"{subagent['prompt']}\n\nEnvironment: {platform.system()} {platform.machine()}, working directory: "
                 f"{CWD}, date: {date.today()}. Tools you have: {', '.join(sorted(names))}. You can't ask the user "
                 "anything: work with what you have, and say clearly if something blocked you."
                 + ext.instructions_prompt(CWD))
-    prompt = f"""You are mini-claude, a coding agent running locally on the user's Mac. You help with software
-tasks by reading, searching and editing files and running commands in the working folder.
+    machine = "Mac" if platform.system() == "Darwin" else "computer"
+    who = (f" The language model behind you is {model_name}, running on the user's own hardware."
+           if model_name else " The language model behind you runs on the user's own hardware.")
+    prompt = f"""You are LocalPilot, a coding agent running locally on the user's {machine}. You help with software
+tasks by reading, searching and editing files and running commands in the working folder.{who}
+Identity: if asked who you are, say you are LocalPilot; if asked which model, give the model name above. You are
+NOT Claude, ChatGPT, Gemini or any other cloud assistant, and not made by Anthropic, OpenAI or Google, even if
+your training makes you think so. If asked who made you: LocalPilot is an open-source app, and the model's own
+authors trained the model; you don't know more than that. Never claim otherwise.
 
 Environment: {platform.system()} {platform.machine()}, working directory: {CWD}, date: {date.today()}
 
@@ -1125,7 +1133,8 @@ class Agent:
             names = [n for n in names if n != "agent"]
         self.tool_names = names
         self.messages = list(messages or [])
-        sp = {"role": "system", "content": system_prompt(names, subagent)}
+        model_name = getattr(client, "label", "") or getattr(client, "model", "")
+        sp = {"role": "system", "content": system_prompt(names, subagent, model_name if isinstance(model_name, str) else "")}
         if self.messages and self.messages[0]["role"] == "system":
             self.messages[0] = sp   # refresh (working folder may have changed)
         else:
