@@ -165,7 +165,7 @@ impl App {
                         if n > 0 {
                             divider(ui, p);
                         }
-                        let mut info = format!("{:.1} GB", m.size_gb);
+                        let mut info = size_text(m.size_gb);
                         if m.source == "folder" {
                             info.push_str(" · your folder");
                         }
@@ -215,7 +215,7 @@ impl App {
                         if n > 0 {
                             divider(ui, p);
                         }
-                        let sub = format!("{} · about {:.1} GB", r.about, r.size_gb);
+                        let sub = format!("{} · about {}", r.about, size_text(r.size_gb));
                         let title = if r.label.is_empty() { r.name.rsplit('/').next().unwrap_or(&r.name) } else { &r.label };
                         model_row(ui, p, false, title, &sub, if r.fits { p.muted } else { p.danger }, |ui| {
                             if ui.add_enabled(r.fits && idle, secondary(p, "Download")).clicked() {
@@ -487,6 +487,15 @@ impl App {
                     }
                 }
             });
+    }
+}
+
+/// "105 MB" under 1 GB, else "4.7 GB".
+fn size_text(gb: f64) -> String {
+    if gb > 0.0 && gb < 1.0 {
+        format!("{:.0} MB", gb * 1000.0)
+    } else {
+        format!("{:.1} GB", gb)
     }
 }
 

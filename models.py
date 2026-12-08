@@ -27,6 +27,10 @@ RECOMMENDED = [
 # Where MLX can't run (Intel Macs, Windows, Linux, or an app without MLX): GGUF files for llama.cpp.
 # The name is "<repo>/<file>.gguf"; the engine downloads that one file.
 RECOMMENDED_GGUF = [
+    {"name": "bartowski/SmolLM2-135M-Instruct-GGUF/SmolLM2-135M-Instruct-Q4_K_M.gguf", "label": "SmolLM2-135M",
+     "about": "Tiny (about 100 MB): chat only, cannot edit files or run commands", "size_gb": 0.105},
+    {"name": "unsloth/Qwen3-0.6B-GGUF/Qwen3-0.6B-Q4_K_M.gguf", "label": "Qwen3-0.6B",
+     "about": "Smallest that can use tools: simple file edits, for old or 4 GB computers", "size_gb": 0.4},
     {"name": "unsloth/Qwen3-1.7B-GGUF/Qwen3-1.7B-Q4_K_M.gguf", "label": "Qwen3-1.7B",
      "about": "Small and quick, for 8 GB computers", "size_gb": 1.1},
     {"name": "unsloth/Qwen3-4B-Instruct-2507-GGUF/Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "label": "Qwen3-4B-Instruct-2507",
@@ -98,7 +102,7 @@ def find_hf_ggufs():
                         continue
                     rel = os.path.relpath(p, snap).replace(os.sep, "/")
                     out.append({"name": f"{repo}/{rel}", "path": p, "label": os.path.splitext(f)[0],
-                                "size_gb": round(os.path.getsize(p) / 1e9, 1)})
+                                "size_gb": round(os.path.getsize(p) / 1e9, 3)})
     return out
 
 
@@ -123,7 +127,7 @@ def llama_server_path():
 def gguf_info(path):
     """Name, base model and size from a .gguf file's header (no need to load it)."""
     import struct
-    info = {"size_gb": round(os.path.getsize(path) / 1e9, 1)}
+    info = {"size_gb": round(os.path.getsize(path) / 1e9, 3)}
     want = {"general.name", "general.architecture", "general.size_label", "general.base_model.0.repo_url",
             "general.base_model.0.name"}
     sizes = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}

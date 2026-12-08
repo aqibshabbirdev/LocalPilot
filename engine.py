@@ -446,7 +446,8 @@ def load_gguf(name, fallback=None):
         return
     want = int(settings.get("context_tokens") or 0)
     ctx = want or 16_384
-    emit_status("loading", f"Starting {label} with llama.cpp ({size:.1f} GB)… this can take a minute.")
+    shown = f"{size * 1000:.0f} MB" if size < 1 else f"{size:.1f} GB"
+    emit_status("loading", f"Starting {label} with llama.cpp ({shown})… this can take a minute.")
     try:
         free_model_memory()
         stop_llama()
