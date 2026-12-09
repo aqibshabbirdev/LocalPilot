@@ -21,8 +21,8 @@ if ! "$py" --version; then
   echo "bundled Python does not run:"; ls -la "$dest/python/bin" | head; file "$py" "$(readlink -f "$py")" || true
   exit 1
 fi
-# only needed for downloading models from Hugging Face
-"$py" -m pip install --quiet --disable-pip-version-check huggingface_hub
+# huggingface_hub: downloading models; pypdf: reading PDF files (pure Python, no extra libraries)
+"$py" -m pip install --quiet --disable-pip-version-check huggingface_hub pypdf
 # drop caches and test suites to keep the download small
 find "$dest/python" -name "__pycache__" -type d -prune -exec rm -rf {} +
 rm -rf "$dest/python/lib/python3."*/test "$dest/python/include" "$dest/python/share"

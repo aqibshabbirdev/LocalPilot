@@ -764,6 +764,14 @@ def emit_models():
           "ssh_hosts": list_ssh_hosts()})
 
 
+def is_pdf(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(5) == b"%PDF-"
+    except OSError:
+        return False
+
+
 def run_turn(chat_id, text, attachments=(), page=None, hidden=False):
     with busy:
         stop_flag.clear()
@@ -789,6 +797,13 @@ def run_turn(chat_id, text, attachments=(), page=None, hidden=False):
         if attachments:
             for a in attachments:
                 body = a.get("text", "")
+                if not body and a.get("path") and is_pdf(a["path"]):
+                    try:
+                        body, pages = mc.pdf_text(a["path"])
+                        if not body.replace("-", "").strip():
+                            body = "[This PDF has no text layer (scanned images), so its text can't be read.]"
+                    except Exception as e:
+                        body = f"[Could not read this PDF: {e}]"
                 if len(body) > MAX_ATTACHMENT_CHARS:
                     body = body[:MAX_ATTACHMENT_CHARS] + "\n[… file truncated …]"
                 content += f'\n\n<attached_file name="{a.get("name", "")}" path="{a.get("path", "")}">\n{body}\n</attached_file>'

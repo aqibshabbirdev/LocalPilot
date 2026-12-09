@@ -461,6 +461,46 @@ class TestHiddenFeatures(Workspace):
         with self.assertRaises(RuntimeError):
             list(mc.Agent(AlwaysCut([]), AutoPerms()).events("x"))
 
+    @staticmethod
+    def _make_pdf(path, pages):
+        """A minimal PDF with one line of Helvetica text per page."""
+        objs = ["<< /Type /Catalog /Pages 2 0 R >>", None, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+        kids = []
+        for text in pages:
+            stream = f"BT /F1 18 Tf 72 720 Td ({text}) Tj ET"
+            objs.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream")
+            objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {len(objs)} 0 R "
+                        "/Resources << /Font << /F1 3 0 R >> >> >>")
+            kids.append(f"{len(objs)} 0 R")
+        objs[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>"
+        out, offs = b"%PDF-1.4\n", []
+        for i, o in enumerate(objs, 1):
+            offs.append(len(out))
+            out += f"{i} 0 obj\n{o}\nendobj\n".encode()
+        xref = len(out)
+        out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+        out += "".join(f"{o:010d} 00000 n \n" for o in offs).encode()
+        out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+        with open(path, "wb") as f:
+            f.write(out)
+
+    def test_reads_pdf_text(self):
+        try:
+            import pypdf  # noqa: F401
+        except ImportError:
+            if sys.platform != "darwin":
+                self.skipTest("pypdf not installed")
+        p = os.path.join(self.dir, "urls.pdf")
+        self._make_pdf(p, ["Production URL https://api.example.com", "Second page text"])
+        out = mc.read_file(p)
+        self.assertIn("https://api.example.com", out)
+        self.assertIn("Second page", out)
+        attach = os.path.join(self.dir, "notes.pdf")
+        self._make_pdf(attach, ["Attached PDF words"])
+        import engine
+        self.assertTrue(engine.is_pdf(attach))
+        self.assertFalse(engine.is_pdf(os.path.join(self.dir, "nope.txt")))
+
     def test_budget_leaves_room_for_tool_definitions(self):
         agent = mc.Agent(FakeClient([]), AutoPerms())
         self.assertGreater(agent._schema_tokens(), 500)

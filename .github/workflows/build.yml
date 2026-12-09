@@ -59,8 +59,8 @@ jobs:
           Add-Content $pth.FullName "Lib\site-packages"
           Add-Content $pth.FullName ".."
 
-          # only needed for downloading models from Hugging Face
-          python -m pip install --disable-pip-version-check --target "$py/Lib/site-packages" huggingface_hub
+          # huggingface_hub: downloading models; pypdf: reading PDF files (pure Python)
+          python -m pip install --disable-pip-version-check --target "$py/Lib/site-packages" huggingface_hub pypdf
 
           # llama.cpp's server for GGUF models (Vulkan build: uses the GPU through the normal driver, else the CPU)
           $lz = "llama-$env:LLAMA_TAG-bin-win-vulkan-x64.zip"

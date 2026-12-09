@@ -432,6 +432,10 @@ impl App {
             for p in paths {
                 let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 match std::fs::read(&p) {
+                    // PDFs: the engine pulls the text out
+                    Ok(bytes) if bytes.starts_with(b"%PDF") && bytes.len() <= 100_000_000 => {
+                        self.attachments.push(Attachment { name, path: p.to_string_lossy().to_string(), text: String::new() })
+                    }
                     Ok(bytes) if bytes.len() <= 5_000_000 && !bytes.iter().take(8000).any(|b| *b == 0) => {
                         self.attachments.push(Attachment {
                             name,
@@ -439,7 +443,7 @@ impl App {
                             text: String::from_utf8_lossy(&bytes).to_string(),
                         })
                     }
-                    _ => self.error = Some(format!("{name}: only text and code files can be attached here.")),
+                    _ => self.error = Some(format!("{name}: only text, code and PDF files can be attached here.")),
                 }
             }
         }

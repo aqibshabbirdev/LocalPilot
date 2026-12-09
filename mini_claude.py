@@ -149,7 +149,38 @@ GENERATED_ASSET_EXT = {".unity", ".prefab", ".asset", ".mat", ".anim", ".control
                        ".lock", ".min.js", ".map"}
 
 
-@tool("read_file", "Read a text file. Returns lines prefixed with line numbers.",
+def pdf_text(path, offset=1, limit=0):
+    """Text of a PDF, page by page ('--- page N ---' headers). offset/limit count pages. Returns (text, pages)."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        if sys.platform == "darwin":        # macOS can still pull the text out with PDFKit through JXA
+            js = ('ObjC.import("PDFKit");var d=$.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath('
+                  + json.dumps(path) + '));d?d.string.js:""')
+            r = subprocess.run(["osascript", "-l", "JavaScript", "-e", js], capture_output=True, text=True, timeout=60)
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout, 0
+        raise RuntimeError("PDF reading needs the pypdf package (pip install pypdf)")
+    reader = PdfReader(path)
+    if reader.is_encrypted:
+        try:
+            reader.decrypt("")
+        except Exception:
+            raise RuntimeError("this PDF is password-protected")
+    n = len(reader.pages)
+    start = max(1, int(offset or 1))
+    end = n if not limit else min(n, start + int(limit) - 1)
+    out = []
+    for i in range(start - 1, end):
+        try:
+            t = reader.pages[i].extract_text() or ""
+        except Exception as e:
+            t = f"[could not read this page: {e}]"
+        out.append(f"--- page {i + 1} ---\n{t.strip()}")
+    return "\n\n".join(out), n
+
+
+@tool("read_file", "Read a text file (or a PDF's text). Returns lines prefixed with line numbers.",
       {"path": {"type": "string"},
        "offset": {"type": "integer", "description": "1-based start line (default 1)"},
        "limit": {"type": "integer", "description": "max lines (default 400)"}},
@@ -167,6 +198,21 @@ def read_file(path, offset=1, limit=400):
         note = ""
     with open(p, "rb") as f:
         head = f.read(8000)
+    if head.startswith(b"%PDF"):
+        # for PDFs, offset/limit count pages; default: the first 30 pages
+        first, count = int(offset), (30 if int(limit) == 400 else int(limit))
+        try:
+            text, pages = pdf_text(p, first, count)
+        except Exception as e:
+            return f"ERROR: could not read the PDF {path}: {e}"
+        if not text.replace("-", "").strip() or all(not ln.strip() or ln.startswith("--- page")
+                                                       for ln in text.splitlines()):
+            return (f"{path} is a PDF with no text layer (probably scanned images), so its text can't be read. "
+                    "This model can't see images.")
+        last = first + count - 1
+        more = (f"\n[PDF has {pages} pages; this was pages {first}-{last}. "
+                f"Call read_file with offset={last + 1} (page number) to read more.]") if pages > last else ""
+        return text + more
     kind = image_kind(head)
     if kind:
         w, h = image_size(head, kind)
