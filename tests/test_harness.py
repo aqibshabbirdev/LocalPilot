@@ -501,6 +501,20 @@ class TestHiddenFeatures(Workspace):
         self.assertTrue(engine.is_pdf(attach))
         self.assertFalse(engine.is_pdf(os.path.join(self.dir, "nope.txt")))
 
+    def test_qwen3_coder_xml_tool_call_in_text(self):
+        text = ("Let me fix this:\n<tool_call>\n<function=edit_file>\n<parameter=path>\ncalc.py\n</parameter>\n"
+                "<parameter=old_string>\ndef add(a, b):\n    return a - b\n</parameter>\n"
+                "<parameter=new_string>\ndef add(a, b):\n    return a + b\n</parameter>\n</function>\n</tool_call>")
+        rest, calls = mc.parse_inline_tool_calls(text)
+        self.assertEqual(rest, "Let me fix this:")
+        self.assertEqual(calls[0]["name"], "edit_file")
+        args = json.loads(calls[0]["arguments"])
+        self.assertEqual(args["path"], "calc.py")
+        self.assertEqual(args["new_string"], "def add(a, b):\n    return a + b")
+        _, calls = mc.parse_inline_tool_calls("<function=read_file><parameter=path>a.py</parameter>"
+                                              "<parameter=offset>5</parameter></function>")
+        self.assertEqual(json.loads(calls[0]["arguments"]), {"path": "a.py", "offset": 5})
+
     def test_budget_leaves_room_for_tool_definitions(self):
         agent = mc.Agent(FakeClient([]), AutoPerms())
         self.assertGreater(agent._schema_tokens(), 500)

@@ -1080,6 +1080,25 @@ def parse_inline_tool_calls(content):
             tail = re.match(r"\s*</tool_call>", content[j:])
             spans.append((m.start(), j + (tail.end() if tail else 0)))
     if not calls:
+        # Qwen3-Coder's XML style: <function=edit_file><parameter=path>a.py</parameter>…</function>
+        for m in re.finditer(r"(?:<tool_call>\s*)?<function=([^>\s]+)>(.*?)(?:</function>|$)(?:\s*</tool_call>)?",
+                             content, re.S):
+            name = guards.resolve_tool_name(m.group(1).strip(), TOOLS) or m.group(1).strip()
+            props = TOOLS.get(name, {}).get("schema", {}).get("function", {}).get("parameters", {}).get("properties", {})
+            args = {}
+            for pm in re.finditer(r"<parameter=([^>\s]+)>(.*?)(?:</parameter>|(?=<parameter=)|$)", m.group(2), re.S):
+                key, val = pm.group(1).strip(), pm.group(2)
+                val = val[1:] if val.startswith("\n") else val
+                val = val[:-1] if val.endswith("\n") else val
+                if props.get(key, {}).get("type") in ("integer", "number", "boolean", "array", "object"):
+                    try:
+                        val = json.loads(val)
+                    except json.JSONDecodeError:
+                        pass
+                args[key] = val
+            calls.append({"id": "", "name": name, "arguments": json.dumps(args)})
+            spans.append((m.start(), m.end()))
+    if not calls:
         # Python-style call written as text: web_search("query") or read_file(path="a.py")
         fm = re.fullmatch(r"\s*`*\s*([A-Za-z_]\w*)\s*\((.*)\)\s*`*\s*", content, re.S)
         name = guards.resolve_tool_name(fm.group(1), TOOLS) if fm else None
