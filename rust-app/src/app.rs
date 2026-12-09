@@ -1342,8 +1342,9 @@ impl App {
                         let resp = ui
                             .scope(|ui| {
                                 let st = ui.style_mut();
-                                st.text_styles.insert(TextStyle::Body, theme::serif(16.0));
-                                st.text_styles.insert(TextStyle::Heading, theme::serif(22.0));
+                                // answers in the clean sans: long text, lists and code-heavy replies read better
+                                st.text_styles.insert(TextStyle::Body, egui::FontId::proportional(15.5));
+                                st.text_styles.insert(TextStyle::Heading, egui::FontId::proportional(20.0));
                                 st.spacing.item_spacing.y = 9.0;
                                 CommonMarkViewer::new().show(ui, &mut self.md, &unescape_newlines(&it.text));
                             })

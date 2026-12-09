@@ -1,4 +1,4 @@
-//! Look & feel: system fonts (serif for answers, clean sans for the interface) and a warm,
+//! Look & feel: system fonts (serif for titles, clean sans for answers and the interface) and a warm,
 //! low-contrast colour theme with rounded controls. Works on macOS, Windows and Linux —
 //! each font has a list of places to look, and egui's built-in fonts stay as the fallback.
 
@@ -25,8 +25,9 @@ pub fn install_fonts(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     ]);
     let serif = first_font(&[
-        "/System/Library/Fonts/NewYork.ttf",
+        // Georgia before New York: New York is a variable font and egui draws it with thin display shapes
         "/System/Library/Fonts/Supplemental/Georgia.ttf",
+        "/System/Library/Fonts/NewYork.ttf",
         "C:\\Windows\\Fonts\\georgia.ttf",
         "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf",
         "/usr/share/fonts/noto/NotoSerif-Regular.ttf",
