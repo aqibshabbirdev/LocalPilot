@@ -102,6 +102,30 @@ class ContextOverflow(Exception):
         self.needed, self.available = needed, available
 
 
+
+class ToolCallCut(Exception):
+    """The server could not parse the model's tool call: the reply was cut short (usually a full context)."""
+
+def server_error(code, detail, fallback=""):
+    """Turn an error reply from the model server into the exception the agent loop knows how to handle."""
+    low = detail.lower()
+    if code in (400, 413, 422, 500) and ("context" in low or "exceed" in low or "too long" in low
+                                         or "n_ctx" in low or "maximum context" in low):
+        m = re.search(r"\((\d+)\s*tokens?\).{0,40}?(\d+)", detail) or re.search(r"(\d+).{0,40}?(\d+)", detail)
+        needed, avail = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+        return ContextOverflow(needed, avail)
+    if "parse tool call" in low:
+        # llama.cpp: the reply stopped in the middle of a tool call, nearly always because the
+        # context filled up (n_ctx reached), so the arguments JSON is cut short.
+        return ToolCallCut()
+    msg = detail[:300].strip() or fallback
+    try:
+        msg = json.loads(detail).get("error", {}).get("message", msg) or msg
+    except Exception:
+        pass
+    return RuntimeError(f"server error {code}: {msg}")
+
+
 # ───────────────────────── tools ─────────────────────────
 TOOLS = {}
 
@@ -770,18 +794,7 @@ class LlamaClient:
                 detail = e.read().decode("utf-8", "replace")
             except Exception:
                 pass
-            low = detail.lower()
-            if e.code in (400, 413, 422) and ("context" in low or "exceed" in low or "too long" in low
-                                              or "n_ctx" in low or "maximum context" in low):
-                m = re.search(r"\((\d+)\s*tokens?\).{0,40}?(\d+)", detail) or re.search(r"(\d+).{0,40}?(\d+)", detail)
-                needed, avail = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
-                raise ContextOverflow(needed, avail)
-            msg = detail[:300].strip() or str(e)
-            try:
-                msg = json.loads(detail).get("error", {}).get("message", msg) or msg
-            except Exception:
-                pass
-            raise RuntimeError(f"server error {e.code}: {msg}")
+            raise server_error(e.code, detail, str(e))
         with resp:
             for raw in resp:
                 line = raw.decode("utf-8", "replace").strip()
@@ -791,6 +804,10 @@ class LlamaClient:
                 if data == "[DONE]":
                     break
                 chunk = json.loads(data)
+                if chunk.get("error"):       # some servers report a failure inside the stream
+                    err = chunk["error"]
+                    code = err.get("code", 500) if isinstance(err, dict) else 500
+                    raise server_error(code if isinstance(code, int) else 500, json.dumps(chunk), str(err))
                 usage = chunk.get("usage") or usage
                 if not chunk.get("choices"):
                     continue
@@ -1351,7 +1368,16 @@ class Agent:
 
     def _budget_chars(self):
         """How many chars of chat to keep: context minus reply room, in the current chars/token."""
-        return int(CONTEXT_TOKENS * 0.72 * self.cpt)
+        room = max(CONTEXT_TOKENS * 0.72 - self._schema_tokens(), CONTEXT_TOKENS * 0.3)
+        return int(room * self.cpt)
+
+    def _schema_tokens(self):
+        """Tokens the tool definitions take in every request (they are not part of self.messages)."""
+        size = len(getattr(self, "schemas", None) or [])
+        if getattr(self, "_schema_size", None) != size:
+            self._schema_size = size
+            self._schema_tok = int(len(json.dumps(self.schemas or [])) / 3.0) if size else 0
+        return self._schema_tok
 
     def _emergency_trim(self):
         """Last resort when the model's context is still full: keep the system message, a short note,
@@ -1372,7 +1398,7 @@ class Agent:
     def _learn_cpt(self, usage):
         if usage and usage.get("prompt_tokens"):
             sent = sum(guards.message_chars(m) for m in self.messages) or 1
-            ratio = sent / usage["prompt_tokens"]
+            ratio = sent / max(1, usage["prompt_tokens"] - self._schema_tokens())
             self.cpt = max(1.4, min(5.0, 0.6 * self.cpt + 0.4 * ratio))
 
     def context_percent(self, usage=None):
@@ -1414,7 +1440,7 @@ class Agent:
         nudged = set()
         claim_checked = todo_checked = False
         changed_something = False
-        overflow_fixes = 0
+        overflow_fixes = cut_fixes = 0
         for step in range(self.max_steps):
             for m in self._inbox():
                 if m.get("steer"):
@@ -1440,6 +1466,21 @@ class Agent:
                 yield {"type": "notice", "text": "Trimming older messages to fit the model's context…", "keep": True}
                 guards.compact_messages(self.messages, int(self._budget_chars() * 0.6),
                                         summarize=self._summarize)
+                continue
+            except ToolCallCut:
+                cut_fixes += 1
+                if cut_fixes > 3:
+                    raise RuntimeError("The model keeps writing tool calls the server cannot read. "
+                                       "Try a bigger context size in Settings, or another model.")
+                # Almost always the context ran out mid-call: our size estimate was too low, so
+                # trust it less and free room. If it happens again, also ask for a smaller call.
+                self.cpt = max(1.4, self.cpt * 0.8)
+                yield {"type": "notice", "text": "The model's reply was cut off — freeing context and retrying…",
+                       "keep": True}
+                guards.compact_messages(self.messages, int(self._budget_chars() * 0.6),
+                                        summarize=self._summarize)
+                if cut_fixes >= 2:
+                    self.messages.append({"role": "user", "hidden": True, "content": guards.TOOL_CALL_CUT_NUDGE})
                 continue
             if not tool_calls and not content.strip() and empty_retries < 1:
                 empty_retries += 1          # the model said nothing: try once more

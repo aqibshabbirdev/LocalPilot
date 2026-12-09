@@ -452,6 +452,9 @@ def find_repetition(text):
     return None
 
 
+TOOL_CALL_CUT_NUDGE = ("[Harness check] Your last tool call was cut off before it was complete, so it did not run. "
+                       "Call the tool again with short arguments: read or edit one file at a time, and use "
+                       "offset/limit for big files.")
 CUTOFF_NUDGE = ("[Harness check] Your last reply was cut off at the length limit. Continue exactly where you "
                 "stopped. If you were writing a big file, write it in smaller parts (write_file, then edit_file).")
 REPEAT_NUDGE = ("[Harness check] Your last reply got stuck repeating the same words, so it was stopped. "

@@ -427,6 +427,47 @@ class TestHiddenFeatures(Workspace):
         self.assertEqual(len(notes), 2)
         self.assertEqual(len(client.seen), 3)
 
+    def test_cut_tool_call_frees_context_and_retries(self):
+        # llama.cpp answers 500 "Failed to parse tool call arguments as JSON" when the context fills mid-call
+        err = ('{"error":{"code":500,"message":"Failed to parse tool call arguments as JSON: '
+               '[json.exception.parse_error.101] parse error at line 1, column 77: syntax error while parsing '
+               'object - unexpected end of input; expected \'}\'","type":"server_error"}}')
+        self.assertIsInstance(mc.server_error(500, err), mc.ToolCallCut)
+        self.assertIsInstance(mc.server_error(400, '{"error":{"message":"request (20000 tokens) exceeds the '
+                                                   'available context size (16384 tokens)"}}'), mc.ContextOverflow)
+        self.assertIsInstance(mc.server_error(500, '{"error":{"message":"boom"}}'), RuntimeError)
+
+        class CutClient(FakeClient):
+            def stream(self, messages, tools):
+                self.seen.append(list(messages))
+                if len(self.seen) <= 2:
+                    raise mc.ToolCallCut()
+                yield "text", "All read."
+                yield "done", ("All read.", [], None)
+        client = CutClient([])
+        agent = mc.Agent(client, AutoPerms())
+        cpt = agent.cpt
+        events = list(agent.events("read the docs"))
+        notes = [e["text"] for e in events if e["type"] == "notice"]
+        self.assertEqual(sum("cut off" in n for n in notes), 2)
+        self.assertLess(agent.cpt, cpt)
+        self.assertIn(guards.TOOL_CALL_CUT_NUDGE, [m["content"] for m in client.seen[2]])
+        self.assertEqual(agent.messages[-1]["content"], "All read.")
+
+        class AlwaysCut(FakeClient):
+            def stream(self, messages, tools):
+                raise mc.ToolCallCut()
+                yield
+        with self.assertRaises(RuntimeError):
+            list(mc.Agent(AlwaysCut([]), AutoPerms()).events("x"))
+
+    def test_budget_leaves_room_for_tool_definitions(self):
+        agent = mc.Agent(FakeClient([]), AutoPerms())
+        self.assertGreater(agent._schema_tokens(), 500)
+        self.assertLess(agent._budget_chars(), int(mc.CONTEXT_TOKENS * 0.72 * agent.cpt))
+        agent.schemas = []
+        self.assertEqual(agent._budget_chars(), int(mc.CONTEXT_TOKENS * 0.72 * agent.cpt))
+
     def test_saying_remembered_without_saving_is_caught(self):
         agent, events, client = None, None, None
         client = FakeClient([("Theek hai, yaad rakha!", []),
